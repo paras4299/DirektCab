@@ -6,47 +6,104 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:material_ui/material_ui.dart';
 
+import 'tracking.dart';
 import 'ui.dart';
 
-/// The one map used everywhere: roads, the route, both ends and moving cars.
+/// The one map used everywhere: roads or satellite pictures, the route, both ends and moving cars.
 class RideMap extends StatefulWidget {
-  const RideMap({super.key, this.route, this.from, this.to, this.car, this.height = 230, this.center, this.zoom = 5, this.controller, this.onMoved, this.round = true, this.pad = const EdgeInsets.fromLTRB(54, 54, 54, 40), this.you, this.lines = const [], this.follow = false});
+  const RideMap({super.key, this.route, this.from, this.to, this.car, this.height = 230, this.center, this.zoom = 5, this.controller, this.onMoved, this.onStill, this.round = true, this.pad = const EdgeInsets.fromLTRB(54, 54, 54, 40), this.you, this.person, this.lines = const [], this.follow = false, this.tools = true, this.bottom = 0});
   final RoadRoute? route;
   final Place? from, to, you;
-  final CarPosition? car;
+  final CarPosition? car, person;
   final List<(Place, Place)> lines;
   final double? height;
   final LatLng? center;
-  final double zoom;
+  final double zoom, bottom;
   final MapController? controller;
   final void Function(LatLng center)? onMoved;
-  final bool round, follow;
+
+  /// The finger left the map and it stopped moving.
+  final void Function(LatLng center)? onStill;
+  final bool round, follow, tools;
   final EdgeInsets pad;
+
+  /// Kept while the app runs, so every map looks the way the person chose.
+  static final satellite = ValueNotifier<bool>(false);
   @override
-  State<RideMap> createState() => _RideMapState();
+  State<RideMap> createState() => RideMapState();
 }
 
-class _RideMapState extends State<RideMap> {
+class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
   late final MapController _map = widget.controller ?? MapController();
-  bool _ready = false, _moved = false;
+  late final AnimationController _fly = AnimationController(vsync: this, duration: const Duration(milliseconds: 420));
+  bool _ready = false, _moved = false, _finding = false;
+  LatLng? _me;
+  void Function()? _step;
 
-  List<LatLng> get _line => [for (final p in widget.route?.points ?? const <({double lat, double lng})>[]) LatLng(p.lat, p.lng)];
-  List<LatLng> get _all => [..._line, if (widget.from != null) LatLng(widget.from!.lat, widget.from!.lng), if (widget.to != null) LatLng(widget.to!.lat, widget.to!.lng)];
-  CameraFit? get _fit => _all.length < 2 ? null : CameraFit.coordinates(coordinates: _all, padding: widget.pad, maxZoom: 14);
+  bool get _local => widget.route?.local ?? false;
+  List<LatLng> get _line => [if (!_local) for (final p in widget.route?.points ?? const <({double lat, double lng})>[]) LatLng(p.lat, p.lng)];
+  List<LatLng> get _all => [..._line, if (widget.from != null) LatLng(widget.from!.lat, widget.from!.lng), if (widget.to != null && !_local) LatLng(widget.to!.lat, widget.to!.lng)];
+
+  CameraFit? _fit(MapCover? cover) => _all.length < 2 ? null : CameraFit.coordinates(coordinates: _all, padding: cover == null ? widget.pad : widget.pad.copyWith(bottom: 30 + cover.hidden(cover.start)), maxZoom: 14);
+
+  /// Glides to a place instead of jumping.
+  void glide(LatLng to, double zoom) {
+    if (!_ready) return;
+    if (_step != null) _fly.removeListener(_step!);
+    final a = _map.camera.center, z = _map.camera.zoom;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _map.move(to, zoom);
+      widget.onStill?.call(to);
+      return;
+    }
+    final c = CurvedAnimation(parent: _fly, curve: Curves.easeInOutCubic);
+    void step() => _map.move(LatLng(a.latitude + (to.latitude - a.latitude) * c.value, a.longitude + (to.longitude - a.longitude) * c.value), z + (zoom - z) * c.value);
+    _fly.addListener(_step = step);
+    _fly.forward(from: 0).whenCompleteOrCancel(() {
+      _fly.removeListener(step);
+      c.dispose();
+      if (_step == step) _step = null;
+      if (mounted) widget.onStill?.call(_map.camera.center);
+    });
+  }
+
+  void _zoom(double by) => glide(_map.camera.center, (_map.camera.zoom + by).clamp(4, 19));
 
   void _again() {
-    if (_fit != null) {
-      _map.fitCamera(_fit!);
+    final fit = _fit(context.getInheritedWidgetOfExactType<MapCover>());
+    if (fit != null) {
+      final c = fit.fit(_map.camera);
+      glide(c.center, c.zoom);
+    } else if (_local) {
+      glide(LatLng(widget.from!.lat - .02, widget.from!.lng), 12);
     } else if (widget.center != null) {
-      _map.move(widget.center!, widget.zoom);
+      glide(widget.center!, widget.zoom);
     }
     setState(() => _moved = false);
+  }
+
+  Future<void> _here() async {
+    final app = context.read;
+    if (app.backend.preview) return app.say('Location works in the installed app.');
+    setState(() => _finding = true);
+    try {
+      final problem = await Tracking.allow();
+      if (problem != null) return app.say(problem, error: true);
+      final p = await Tracking.here();
+      if (!mounted) return;
+      setState(() => _me = LatLng(p.latitude, p.longitude));
+      glide(_me!, math.max(_map.camera.zoom, 16));
+    } catch (_) {
+      app.say('Could not find your location. Go near a window and try again.', error: true);
+    } finally {
+      if (mounted) setState(() => _finding = false);
+    }
   }
 
   @override
   void didUpdateWidget(RideMap old) {
     super.didUpdateWidget(old);
-    final changed = old.from?.name != widget.from?.name || old.to?.name != widget.to?.name || (old.route == null) != (widget.route == null) || (old.center != widget.center && widget.onMoved == null);
+    final changed = old.from?.name != widget.from?.name || old.to?.name != widget.to?.name || (old.route == null) != (widget.route == null) || (old.center != widget.center && widget.onMoved == null && widget.onStill == null);
     if (changed && _ready) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _again();
@@ -56,6 +113,7 @@ class _RideMapState extends State<RideMap> {
 
   @override
   void dispose() {
+    _fly.dispose();
     if (widget.controller == null) _map.dispose();
     super.dispose();
   }
@@ -76,68 +134,118 @@ class _RideMapState extends State<RideMap> {
         ),
         Container(width: 3, height: 10, color: C.ink),
         Container(width: 13, height: 13, decoration: BoxDecoration(color: start ? C.white : C.yellow, shape: start ? BoxShape.circle : BoxShape.rectangle, border: Border.all(color: C.ink, width: 3))),
-        const SizedBox(height: 0),
       ],
     ),
   );
 
+  Marker _dot(LatLng at) => Marker(point: at, width: 26, height: 26, child: DecoratedBox(decoration: BoxDecoration(color: const Color(0xFF1557C0), shape: BoxShape.circle, border: Border.all(color: C.white, width: 5), boxShadow: const [BoxShadow(color: Color(0x59000000), blurRadius: 8)])));
+
   @override
-  Widget build(BuildContext context) {
-    final app = context.app, line = _line, base = BaseMap.data;
-    final tile = app.server['tile'] as String?, credit = app.server['tileCredit'] as String? ?? '';
-    final map = Semantics(
-      label: 'Map${widget.from != null && widget.to != null ? ' from ${widget.from!.name} to ${widget.to!.name}' : ''}',
-      child: Stack(
-        children: [
-          FlutterMap(
-            mapController: _map,
-            options: MapOptions(
-              initialCenter: widget.center ?? const LatLng(22.4, 77.5),
-              initialZoom: widget.center != null ? widget.zoom : 4.6,
-              initialCameraFit: _fit,
-              minZoom: 4,
-              maxZoom: 18,
-              backgroundColor: const Color(0xFFCFE0EA),
-              interactionOptions: const InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
-              onMapReady: () => _ready = true,
-              onPositionChanged: (camera, hand) {
-                widget.onMoved?.call(camera.center);
-                if (hand && !_moved) setState(() => _moved = true);
-              },
-            ),
-            children: [
-              // Drawn from the app itself, so there is always a map, also before tiles load or without internet.
-              if (base != null) _BaseLayer(base),
-              if (tile == null) _TownNames(app.cities, hide: {widget.from?.short, widget.to?.short, if (widget.you != null) widget.you!.short}) else TileLayer(urlTemplate: tile, userAgentPackageName: 'com.direktcab.app', maxNativeZoom: 19, retinaMode: tile.contains('{r}') && RetinaMode.isHighDensity(context)),
-              if (line.length > 1) PolylineLayer(polylines: [Polyline(points: line, strokeWidth: 5.5, color: C.ink, borderStrokeWidth: 3, borderColor: C.white, strokeJoin: StrokeJoin.round, pattern: widget.route!.estimate ? StrokePattern.dashed(segments: const [12, 10]) : const StrokePattern.solid())]),
-              MarkerLayer(
-                markers: [
-                  if (widget.you != null) Marker(point: LatLng(widget.you!.lat, widget.you!.lng), width: 26, height: 26, child: DecoratedBox(decoration: BoxDecoration(color: C.ink, shape: BoxShape.circle, border: Border.all(color: C.white, width: 5), boxShadow: const [BoxShadow(color: Color(0x59000000), blurRadius: 8)]))),
-                  if (widget.from != null) _end(widget.from!, start: true),
-                  if (widget.to != null) _end(widget.to!, start: false),
-                ],
-              ),
-              if (widget.car != null) _MovingCar(LatLng(widget.car!.lat, widget.car!.lng)),
-            ],
-          ),
-          if (credit.isNotEmpty) Positioned(left: widget.round ? 0 : 8, bottom: widget.round ? 0 : 28, child: Container(color: C.white.withValues(alpha: .8), padding: const EdgeInsets.fromLTRB(6, 3, 6, 1), child: Text(credit, style: const TextStyle(fontSize: 11, height: 1.2)))),
+  Widget build(BuildContext context) => ValueListenableBuilder(valueListenable: RideMap.satellite, builder: (context, sat, _) => _build(context, sat));
+
+  Widget _build(BuildContext context, bool wantSat) {
+    final app = context.app, line = _line, base = BaseMap.data, cover = MapCover.of(context);
+    final tile = app.server['tile'] as String?, pictures = app.server['sat'] as String?, sat = wantSat && pictures != null;
+    final credit = (sat ? app.server['satCredit'] : app.server['tileCredit']) as String? ?? '', deep = (app.server['satZoom'] as num? ?? 14).toInt();
+    final hide = {widget.from?.short, widget.to?.short, if (widget.you != null) widget.you!.short};
+    final map = FlutterMap(
+      mapController: _map,
+      options: MapOptions(
+        initialCenter: widget.center ?? (_local ? LatLng(widget.from!.lat - .02, widget.from!.lng) : null) ?? const LatLng(22.4, 77.5),
+        initialZoom: widget.center != null ? widget.zoom : _local ? 12 : 4.6,
+        initialCameraFit: _fit(cover),
+        minZoom: 4,
+        maxZoom: 19,
+        backgroundColor: sat ? const Color(0xFF1D2A24) : const Color(0xFFCFE0EA),
+        interactionOptions: const InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
+        onMapReady: () => _ready = true,
+        onMapEvent: (e) {
+          if (e is MapEventMoveEnd || e is MapEventFlingAnimationEnd || e is MapEventDoubleTapZoomEnd || e is MapEventScrollWheelZoom) widget.onStill?.call(e.camera.center);
+        },
+        onPositionChanged: (camera, hand) {
+          widget.onMoved?.call(camera.center);
+          if (hand && _fly.isAnimating) _fly.stop();
+          if (hand && !_moved) setState(() => _moved = true);
+        },
+      ),
+      children: [
+        // Drawn from the app itself, so there is always a map, also before tiles load or without internet.
+        if (base != null && !sat) _BaseLayer(base),
+        if (sat) TileLayer(key: const ValueKey('sat'), urlTemplate: pictures, userAgentPackageName: 'com.direktcab.app', maxNativeZoom: deep, maxZoom: 19) else if (tile != null) TileLayer(key: const ValueKey('road'), urlTemplate: tile, userAgentPackageName: 'com.direktcab.app', maxNativeZoom: 19, retinaMode: tile.contains('{r}') && RetinaMode.isHighDensity(context)),
+        if (tile == null || sat) _TownNames(app.cities, hide: hide, light: sat),
+        if (line.length > 1) PolylineLayer(polylines: [Polyline(points: line, strokeWidth: 5.5, color: sat ? C.yellow : C.ink, borderStrokeWidth: 3, borderColor: sat ? C.ink : C.white, strokeJoin: StrokeJoin.round, pattern: widget.route!.estimate ? StrokePattern.dashed(segments: const [12, 10]) : const StrokePattern.solid())]),
+        MarkerLayer(
+          markers: [
+            if (widget.you != null) _dot(LatLng(widget.you!.lat, widget.you!.lng)),
+            if (_me != null) _dot(_me!),
+            if (widget.from != null) _end(widget.from!, start: true),
+            if (widget.to != null && !_local) _end(widget.to!, start: false),
+            if (widget.person != null) Marker(point: LatLng(widget.person!.lat, widget.person!.lng), width: 44, height: 44, child: DecoratedBox(decoration: BoxDecoration(color: C.ink, shape: BoxShape.circle, border: Border.all(color: C.white, width: 3), boxShadow: const [BoxShadow(color: Color(0x59000000), blurRadius: 8, offset: Offset(0, 2))]), child: const Icon(PhF.account, size: 24, color: C.yellow, semanticLabel: 'The customer'))),
+          ],
+        ),
+        if (widget.car != null) _MovingCar(LatLng(widget.car!.lat, widget.car!.lng)),
+      ],
+    );
+    Widget tools(double under) => Stack(
+      children: [
+        if (credit.isNotEmpty) Positioned(left: 0, bottom: under, right: 74, child: Align(alignment: Alignment.bottomLeft, heightFactor: 1, child: Container(color: C.white.withValues(alpha: .8), padding: const EdgeInsets.fromLTRB(6, 3, 6, 1), child: Text(credit, maxLines: 3, style: TextStyle(fontSize: sat ? 10 : 11, height: 1.2))))),
+        if (widget.tools)
           Positioned(
-            right: 12,
-            bottom: widget.round ? 12 : 38,
-            child: Column(
+            left: 12,
+            bottom: under + (credit.isEmpty ? 12 : sat ? 46 : 26),
+            child: Row(
               children: [
-                if (widget.car != null) FloatBtn(Ph.taxi, 'Show the car', () => _map.move(LatLng(widget.car!.lat, widget.car!.lng), math.max(_map.camera.zoom, 11))),
-                if (_moved && widget.onMoved == null) const Gap(10),
-                if (_moved && widget.onMoved == null) FloatBtn(Ph.here, 'Show the whole route', _again),
+                if (pictures != null) FloatBtn(sat ? Ph.map : Ph.satellite, sat ? 'Show the road map' : 'Show satellite pictures', () => RideMap.satellite.value = !sat),
+                if (widget.car != null) ...[const Gap(8), FloatBtn(Ph.taxi, 'Show the car', () => glide(LatLng(widget.car!.lat, widget.car!.lng), math.max(_map.camera.zoom, 13)))],
+                if (widget.person != null) ...[const Gap(8), FloatBtn(Ph.account, 'Show the customer', () => glide(LatLng(widget.person!.lat, widget.person!.lng), 16))],
+                if (_moved && widget.onStill == null) ...[const Gap(8), FloatBtn(Ph.route, 'Show the whole route', _again)],
               ],
             ),
           ),
+        if (widget.tools)
+          Positioned(
+            right: 12,
+            bottom: under + 12,
+            child: Column(
+              children: [
+                if (!widget.round) ...[FloatBtn(_finding ? Ph.hourglass : Ph.here, 'My location', _finding ? () {} : _here), const Gap(10)],
+                _ZoomPill(() => _zoom(1), () => _zoom(-1)),
+              ],
+            ),
+          ),
+      ],
+    );
+    final all = Semantics(
+      label: 'Map${widget.from != null && widget.to != null ? ' from ${widget.from!.name} to ${widget.to!.name}' : ''}',
+      child: Stack(fit: StackFit.expand, children: [map, cover == null ? tools(widget.bottom) : ValueListenableBuilder(valueListenable: cover.part, builder: (_, p, _) => tools(cover.hidden(p)))]),
+    );
+    if (!widget.round) return all;
+    return ClipRRect(borderRadius: BorderRadius.circular(14), child: SizedBox(height: widget.height, child: all));
+  }
+}
+
+class _ZoomPill extends StatelessWidget {
+  const _ZoomPill(this.more, this.less);
+  final VoidCallback more, less;
+  @override
+  Widget build(BuildContext context) => Material(
+    color: C.white,
+    elevation: 3,
+    shadowColor: const Color(0x80000000),
+    borderRadius: BorderRadius.circular(24),
+    clipBehavior: Clip.antiAlias,
+    child: SizedBox(
+      width: 48,
+      child: Column(
+        children: [
+          for (final (i, (icon, label, go)) in [(Ph.plus, 'Zoom in', more), (Ph.minus, 'Zoom out', less)].indexed) ...[
+            if (i > 0) const Divider(indent: 10, endIndent: 10),
+            Semantics(button: true, label: label, excludeSemantics: true, onTap: go, child: InkWell(onTap: go, child: SizedBox(height: 46, width: 48, child: Icon(icon, size: 22)))),
+          ],
         ],
       ),
-    );
-    if (!widget.round) return map;
-    return ClipRRect(borderRadius: BorderRadius.circular(14), child: SizedBox(height: widget.height, child: map));
-  }
+    ),
+  );
 }
 
 /// Slides the car to its new place and turns the arrow to where it drives.
@@ -260,8 +368,11 @@ class _BasePaint extends CustomPainter {
 }
 
 class _TownNames extends StatelessWidget {
-  const _TownNames(this.cities, {this.hide = const {}});
+  const _TownNames(this.cities, {this.hide = const {}, this.light = false});
   final List<Place> cities;
+
+  /// White letters for satellite pictures.
+  final bool light;
   final Set<String?> hide;
   @override
   Widget build(BuildContext context) {
@@ -269,10 +380,10 @@ class _TownNames extends StatelessWidget {
     for (final (i, c) in cities.indexed) {
       final p = LatLng(c.lat, c.lng);
       if (!b.contains(p) || hide.contains(c.name)) continue;
-      final o = cam.latLngToScreenOffset(p), big = i < 60, r = Rect.fromCenter(center: o, width: c.name.length * (big ? 9.0 : 7.5) + 26, height: 34);
+      final o = cam.latLngToScreenOffset(p), big = i < 60 || cam.zoom > 10, r = Rect.fromCenter(center: o, width: c.name.length * (big ? 9.0 : 7.5) + 26, height: 34);
       if (used.any(r.overlaps)) continue;
       used.add(r);
-      out.add(Marker(point: p, width: 130, height: 34, child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [Container(width: 5, height: 5, decoration: const BoxDecoration(color: Color(0xFF7A7A74), shape: BoxShape.circle)), Text(c.name, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.clip, softWrap: false, style: TextStyle(fontSize: big ? 14.5 : 12.5, height: 1.4, fontWeight: big ? FontWeight.w700 : FontWeight.w600, color: big ? const Color(0xFF3C3C39) : const Color(0xFF6E6E68), shadows: const [Shadow(color: Color(0xFFF4F3EF), blurRadius: 3), Shadow(color: Color(0xFFF4F3EF), blurRadius: 3)]))])));
+      out.add(Marker(point: p, width: 130, height: 34, child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [Container(width: 5, height: 5, decoration: BoxDecoration(color: light ? C.white : const Color(0xFF7A7A74), shape: BoxShape.circle)), Text(c.name, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.clip, softWrap: false, style: TextStyle(fontSize: big ? 14.5 : 12.5, height: 1.4, fontWeight: big ? FontWeight.w700 : FontWeight.w600, color: light ? C.white : big ? const Color(0xFF3C3C39) : const Color(0xFF6E6E68), shadows: light ? const [Shadow(color: Color(0xFF000000), blurRadius: 4), Shadow(color: Color(0xFF000000), blurRadius: 2)] : const [Shadow(color: Color(0xFFF4F3EF), blurRadius: 3), Shadow(color: Color(0xFFF4F3EF), blurRadius: 3)]))])));
       if (out.length > 26) break;
     }
     return ExcludeSemantics(child: MarkerLayer(markers: out));

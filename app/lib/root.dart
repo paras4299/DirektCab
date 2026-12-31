@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'backend.dart';
 import 'config.dart';
+import 'screens/account.dart';
 import 'screens/call.dart';
 import 'screens/auth.dart';
 import 'screens/booking.dart';
@@ -78,6 +79,8 @@ class _DirektCabState extends State<DirektCab> with WidgetsBindingObserver {
         page = TripPage(id: link['id'] as String, pickup: Place.of(obj(link['pickup'])), drop: Place.of(obj(link['drop'])), people: (link['people'] as num).toInt());
       case 'results':
         page = ResultsPage(from: Place.of(obj(link['pickup'])), to: Place.of(obj(link['drop'])), people: (link['people'] as num).toInt(), date: link['date'] as String);
+      case 'notices':
+        page = const NoticesPage();
       case 'calls':
         page = const CallsPage();
       case 'call':
@@ -111,13 +114,13 @@ class _DirektCabState extends State<DirektCab> with WidgetsBindingObserver {
       home: Builder(
         builder: (context) => switch (context.app.stage) {
           Stage.loading => const _Splash(),
-          Stage.offline => Scaffold(body: Center(child: Empty('No internet', 'Check your connection. Your bookings are safe.', icon: Ph.offline, button: 'Try again', onTap: app.start))),
+          Stage.offline => Scaffold(body: Center(child: Empty('Cannot reach DirektCab', 'Check your internet, then try again. Your bookings are safe.', icon: Ph.offline, button: 'Try again', onTap: app.start))),
           Stage.update => Scaffold(
             body: Center(
               child: Empty('Update DirektCab', 'This version is too old to work safely. Install the new version to continue.', icon: Ph.update, button: 'Get the update', onTap: () => openUri(context, Uri.parse('${Config.apiUrl}/'), 'Open the Play Store and update DirektCab.')),
             ),
           ),
-          Stage.login => const WelcomePage(),
+          Stage.login => const AskClose(child: WelcomePage()),
           Stage.home => switch (context.app.role) {
             Role.customer => const CustomerShell(),
             Role.driver => const DriverShell(),
@@ -128,13 +131,60 @@ class _DirektCabState extends State<DirektCab> with WidgetsBindingObserver {
   );
 }
 
-class _Splash extends StatelessWidget {
+/// The opening screen: the logo settles, and a cab drives along a road until the app is ready.
+class _Splash extends StatefulWidget {
   const _Splash();
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: C.ink,
-    body: Center(child: Image.asset('assets/images/logo_dark.png', width: 250, semanticLabel: 'DirektCab')),
+  State<_Splash> createState() => _SplashState();
+}
+
+class _SplashState extends State<_Splash> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!MediaQuery.disableAnimationsOf(context) && !_c.isAnimating) _c.repeat();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnnotatedRegion(
+    value: SystemUiOverlayStyle.light.copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: C.ink),
+    child: Scaffold(
+      backgroundColor: C.ink,
+      body: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          TweenAnimationBuilder<double>(tween: Tween(begin: .9, end: 1), duration: const Duration(milliseconds: 500), curve: Curves.easeOutBack, builder: (_, v, child) => Transform.scale(scale: v, child: child), child: Image.asset('assets/images/logo_dark.png', width: 250, semanticLabel: 'DirektCab')),
+          const Gap(44),
+          SizedBox(height: 74, width: double.infinity, child: AnimatedBuilder(animation: _c, builder: (_, _) => CustomPaint(painter: _Road(_c.value)))),
+        ],
+      ),
+    ),
   );
+}
+
+class _Road extends CustomPainter {
+  const _Road(this.t);
+  final double t;
+  @override
+  void paint(Canvas canvas, Size s) {
+    final y = s.height - 12, mid = s.width / 2, dash = Paint()..color = const Color(0xFF6B6B6B)..strokeWidth = 4..strokeCap = StrokeCap.round;
+    for (var x = -t * 52; x < s.width + 52; x += 52) {
+      canvas.drawLine(Offset(x, y), Offset(x + 26, y), dash);
+    }
+    final icon = TextPainter(text: TextSpan(text: String.fromCharCode(PhF.taxi.codePoint), style: TextStyle(fontFamily: PhF.taxi.fontFamily, fontSize: 52, color: C.yellow)), textDirection: TextDirection.ltr)..layout();
+    icon.paint(canvas, Offset(mid - icon.width / 2, y - icon.height - 1 + (t < .5 ? t : 1 - t) * 3));
+    icon.dispose();
+  }
+
+  @override
+  bool shouldRepaint(_Road old) => old.t != t;
 }
 
 /// Short messages at the top of the screen, above every page and sheet.

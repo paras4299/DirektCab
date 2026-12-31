@@ -7,12 +7,16 @@ export function createMaps(env, cache) {
   const head = { 'User-Agent': `DirektCab/1.0 (${env.CONTACT_EMAIL || 'contact not set'})`, 'X-Request-Id': crypto.randomUUID() };
   // Nominatim allows one request a second at most, for all users together.
   let gate = Promise.resolve(); const slow = f => { const p = gate.then(f); gate = p.catch(() => {}).then(() => new Promise(r => setTimeout(r, 1100))); return p; };
-  const cached = async (k, f) => { const h = await cache.get(k); if (h) return h; const v = await f(); await cache.put(k, v); return v; };
+  // Suggestions while typing come from Photon. Its free server asks for fair use: one call a second for all users, everything is kept, and a busy moment gives no suggestions instead of a queue.
+  const photon = env.PHOTON_URL === 'off' ? null : env.PHOTON_URL || 'https://photon.komoot.io'; let waiting = 0, turn = Promise.resolve();
+  const fair = f => { if (waiting > 3) return Promise.resolve(null); waiting++; const p = turn.then(f).finally(() => waiting--); turn = p.catch(() => {}).then(() => new Promise(r => setTimeout(r, env.PHOTON_URL ? 50 : 1000))); return p; };
+  const cached = async (k, f) => { const h = await cache.get(k); if (h) return h; const v = await f(); if (v != null) await cache.put(k, v); return v; };
   return {
     provider: key ? 'ola' : 'osm',
     places: q => cached('p:' + q.toLowerCase(), async () => key
       ? ((await j(`${ola}/places/v1/autocomplete?input=${encodeURIComponent(q)}&api_key=${key}`, { headers: head })).predictions || []).filter(p => p.geometry?.location).slice(0, 6).map(p => ({ name: p.description, lat: p.geometry.location.lat, lng: p.geometry.location.lng }))
       : (await slow(() => j(`${nom}/search?format=jsonv2&countrycodes=in&limit=6&q=${encodeURIComponent(q)}`, { headers: head }))).map(p => ({ name: p.display_name.split(', ').slice(0, 3).join(', '), lat: +p.lat, lng: +p.lon }))),
+    suggest: q => key ? null : !photon ? [] : cached('s:' + q.toLowerCase(), () => fair(async () => ((await j(`${photon}/api?lang=en&limit=8&bbox=68,6,98,38&q=${encodeURIComponent(q)}`, { headers: head })).features || []).filter(f => f.properties?.countrycode === 'IN' && f.properties.name).slice(0, 6).map(({ properties: p, geometry: g }) => ({ name: [...new Set([p.name, p.city || p.district || p.county, p.state])].filter(Boolean).join(', '), lat: g.coordinates[1], lng: g.coordinates[0] })))),
     reverse: (lat, lng) => cached(`r:${lat.toFixed(4)},${lng.toFixed(4)}`, async () => key
       ? (await j(`${ola}/places/v1/reverse-geocode?latlng=${lat},${lng}&api_key=${key}`, { headers: head })).results?.[0]?.formatted_address || null
       : (await slow(() => j(`${nom}/reverse?format=jsonv2&zoom=16&lat=${lat}&lon=${lng}`, { headers: head }))).display_name?.split(', ').slice(0, 3).join(', ') || null),

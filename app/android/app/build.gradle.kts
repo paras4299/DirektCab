@@ -43,6 +43,9 @@ android {
         }
     }
 
+    // Keeps the big calling and drawing libraries packed inside the file, so the download is much smaller.
+    packaging { jniLibs { useLegacyPackaging = true } }
+
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName(if (keyFile.exists()) "release" else "debug")

@@ -9,6 +9,7 @@ import '../ui.dart';
 import 'chat.dart';
 import 'customer.dart';
 import 'places.dart' show myPlace;
+import 'requests.dart' show PostRequestPage;
 
 /// One ride from request to rating, for the customer, the driver and the admin.
 class BookingPage extends StatefulWidget {
@@ -21,12 +22,12 @@ class BookingPage extends StatefulWidget {
 class _BookingPageState extends State<BookingPage> {
   final _load = GlobalKey<LoadState<Booking>>();
   StreamSubscription<Json>? _positions;
-  Json? _pos;
+  Json? _pos, _spot;
 
   @override
   void initState() {
     super.initState();
-    _positions = context.read.positions.stream.where((e) => e['id'] == widget.id).listen((e) => setState(() => _pos = e));
+    _positions = context.read.positions.stream.where((e) => e['id'] == widget.id).listen((e) => setState(() => e['t'] == 'spot' ? _spot = e : _pos = e));
   }
 
   @override
@@ -50,6 +51,8 @@ class _BookingPageState extends State<BookingPage> {
     onData: (b) {
       final t = context.read.tracking;
       if (t.bookingId == b.id && !b.active) unawaited(t.stop());
+      final app = context.read;
+      _spotNow(b) && app.shareSpot ? app.spot.start(b.id) : (app.spot.bookingId == b.id ? app.spot.stop() : null);
     },
     build: (context, b, again) {
       final p = _pos;
@@ -58,11 +61,15 @@ class _BookingPageState extends State<BookingPage> {
           ..position = CarPosition.of(p)
           ..leftKm = (p['leftKm'] as num?)?.toInt()
           ..offRoute = p['offRoute'] != null
-          ..eta = DateTime.fromMillisecondsSinceEpoch((p['eta'] as num).toInt());
+          ..eta = p['eta'] == null ? null : DateTime.fromMillisecondsSinceEpoch((p['eta'] as num).toInt());
       }
+      if (_spot != null && b.isDriver && b.spot != null) b.spot = CarPosition((_spot!['lat'] as num).toDouble(), (_spot!['lng'] as num).toDouble(), DateTime.now());
       return _view(context, b, again);
     },
   );
+
+  /// The customer may show where he stands: from 3 hours before pickup until the trip starts.
+  static bool _spotNow(Booking b) => b.me == 'customer' && const ['confirmed', 'arrived'].contains(b.status) && b.leave.difference(DateTime.now()).inMinutes < 180;
 
   Widget _view(BuildContext context, Booking b, Future<void> Function() again) {
     final driver = b.isDriver, customer = b.me == 'customer', myTurn = (b.status == 'requested' && driver) || (b.status == 'countered' && customer);
@@ -70,9 +77,9 @@ class _BookingPageState extends State<BookingPage> {
     final (title, text) = switch (b.status) {
       'requested' => driver ? ('${b.customerName} wants this trip', 'Accept, offer your price, or decline.') : ('Waiting for ${b.driver.firstName}', 'We tell you as soon as the driver answers.'),
       'countered' => driver ? ('Waiting for ${b.customerName}', 'You offered ${rupees(b.offer)}.') : ('${b.driver.firstName} offers ${rupees(b.offer)}', 'Agree to book, or withdraw your request.'),
-      'confirmed' => ('Booked for ${clock(b.leave)}', '${dayName(dayKey(b.leave))}. ${driver ? 'Call the customer before you leave.' : 'The driver will call you before pickup.'}'),
+      'confirmed' => ('Booked for ${clock(b.leave)}', '${dayName(dayKey(b.leave))}. ${driver ? 'Call the customer before you leave.' : b.readyAt != null ? '${b.driver.firstName} confirmed again and is coming.' : 'The driver will call you before pickup.'}'),
       'arrived' => driver ? ('You are at pickup', 'Ask the customer for the start code.') : ('Your driver is here', 'Check the car number, then tell the start code.'),
-      'live' => (b.eta == null ? 'On the way' : 'Arriving about ${clock(b.eta!)}', b.position == null ? 'Waiting for the car location' : '${b.leftKm} km left, updated ${ago(b.position!.at)}'),
+      'live' => (b.eta == null ? 'On the way' : 'Arriving about ${clock(b.eta!)}', b.position == null ? 'Waiting for the car location' : '${b.leftKm == null ? 'Car seen' : '${b.leftKm} km left, updated'} ${ago(b.position!.at)}'),
       'done' => ('Trip complete', driver ? 'Collect ${rupees(b.price)}. Do not ask for more.' : 'Pay ${rupees(b.price)} to your driver, nothing more.'),
       'declined' => ('Not accepted', driver ? 'You did not take this request.' : 'This driver could not take your trip.'),
       _ => ('Cancelled', [if (b.cancelledBy != null) 'By the ${b.cancelledBy}.', if (b.reason != null) '${b.reason}.', if (b.fee > 0) 'Late cancellation fee: ${rupees(b.fee)}.'].join(' ')),
@@ -80,7 +87,7 @@ class _BookingPageState extends State<BookingPage> {
     final done = b.status == 'done' || b.closed, share = b.active && b.share != null;
     return MapSheet(
       start: b.status == 'live' ? .46 : done ? .72 : .6,
-      map: RideMap(route: b.route, from: b.pickup, to: b.drop, car: done ? null : b.position, round: false, pad: const EdgeInsets.fromLTRB(70, 130, 70, 60)),
+      map: RideMap(route: b.route, from: b.pickup, to: b.drop, car: done ? null : b.position, person: driver && (b.status == 'confirmed' || b.status == 'arrived') ? b.spot : null, round: false, pad: const EdgeInsets.fromLTRB(60, 130, 96, 60)),
       top: [
         FloatBtn(Ph.back, 'Back', () => context.close()),
         const Spacer(),
@@ -93,6 +100,7 @@ class _BookingPageState extends State<BookingPage> {
       children: [
         Semantics(liveRegion: true, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Text(title, style: T.hero.copyWith(fontSize: 29)), const Gap(3), Text(text, style: T.muted.copyWith(fontSize: 17))])),
         if (b.offRoute && b.status == 'live') Padding(padding: const EdgeInsets.only(top: 14), child: Box(color: C.badSoft, child: Row(children: [const Icon(Ph.warning, color: C.bad), const Gap(12), Expanded(child: Text(driver ? 'You are off the planned route. Tell your customer why.' : 'The car is off the planned route. If you feel unsafe, use Emergency.', style: const TextStyle(color: C.bad, fontWeight: FontWeight.w600)))]))),
+        if (customer && b.status == 'confirmed' && b.readyLate && b.readyAt == null) const Padding(padding: EdgeInsets.only(top: 14), child: Box(color: C.warm, child: Row(children: [Icon(Ph.warning), Gap(12), Expanded(child: Text('Your driver has not confirmed again yet. Please call now to be sure.', style: TextStyle(fontWeight: FontWeight.w600)))]))),
         if (b.code != null)
           Padding(
             padding: const EdgeInsets.only(top: 18),
@@ -112,14 +120,14 @@ class _BookingPageState extends State<BookingPage> {
           Row(children: [Face(name: b.customerName, size: 58), const Gap(14), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(b.customerName, style: T.title), Text(plural(b.people, 'passenger'), style: T.muted)]))])
         else ...[
           DriverHead(b.driver, onTap: b.me == 'admin' ? null : () => context.open<void>(DriverPage(b.driver.id))),
-          if (b.status == 'confirmed' || b.status == 'arrived') Padding(padding: const EdgeInsets.only(top: 14), child: Row(children: [const Expanded(child: Text('Look for this number plate', style: T.muted)), Plate(b.driver.plate, big: true)])),
+          if (b.status == 'confirmed' || b.status == 'arrived') Padding(padding: const EdgeInsets.only(top: 14), child: Row(children: [const Expanded(child: Text('Look for this number plate', style: T.muted)), const Gap(12), Plate(b.driver.plate, big: true)])),
         ],
         const Gap(16),
         if (!b.closed || !driver) ...[
           Row(
             children: [
-              Expanded(child: Btn('Free call', () => driver ? context.read.calls.start({'customerId': b.customerId}, name: b.customerName) : callDriver(context, b.driver), icon: Ph.phone)),
-              if (phone != null) ...[const Gap(8), Expanded(child: Btn('Phone call', () => callPhone(context, phone), look: Look.line))],
+              if (app.me?.settings.calls ?? true) Expanded(child: Btn('Free call', () => driver ? context.read.calls.start({'customerId': b.customerId}, name: b.customerName) : callDriver(context, b.driver), icon: Ph.phone)),
+              if (phone != null) ...[if (app.me?.settings.calls ?? true) const Gap(8), Expanded(child: Btn(!driver && b.driver.team ? 'Call DirektCab' : 'Phone call', () => callPhone(context, phone), look: Look.line))],
             ],
           ),
           const Gap(8),
@@ -127,7 +135,7 @@ class _BookingPageState extends State<BookingPage> {
         Row(
           children: [
             for (final (i, (icon, label, go)) in <(IconData, String, VoidCallback)>[
-              if (phone != null) (Ph.whatsapp, 'WhatsApp', () => openWhatsApp(context, 'Hello ${otherName.split(' ').first}, about our DirektCab trip ${b.pickup.short} to ${b.drop.short}, ${dayTime(b.leave)}.', phone: phone)),
+              if (phone != null) (Ph.whatsapp, 'WhatsApp', () => openWhatsApp(context, 'Hello ${otherName.split(' ').first}, about our DirektCab trip ${way(b.pickup, b.drop)}, ${dayTime(b.leave)}.', phone: phone)),
               (Ph.chat, 'Chat', () => context.open<void>(ChatPage(tripId: b.tripId, customerId: driver ? b.customerId : null))),
               if (share) (Ph.share, 'Live link', () => _share(context, b)),
             ].indexed) ...[
@@ -136,16 +144,19 @@ class _BookingPageState extends State<BookingPage> {
             ],
           ],
         ),
+        if (customer && b.driver.team && phone != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text('The phone number is our team. We connect you with ${b.driver.firstName}.', style: T.muted)),
         if (b.active && driver) Padding(padding: const EdgeInsets.only(top: 18), child: _LocationBox(b)),
+        if (_spotNow(b)) Padding(padding: const EdgeInsets.only(top: 18), child: _SpotBox(b)),
         if (b.passenger != null) Padding(padding: const EdgeInsets.only(top: 18), child: Line(Ph.family, b.passenger!.name, driver && b.passenger!.phone.isNotEmpty ? () => callPhone(context, b.passenger!.phone) : null, text: 'Is travelling, ${b.passenger!.phone}', end: driver ? const Icon(Ph.phone, size: 22) : null)),
         const Gap(24),
-        RouteLine(b.pickup.name, b.drop.name, fromSub: dayTime(b.leave), toSub: '${b.km} km'),
+        RouteLine(b.pickup.name, b.route?.local == true ? 'Back at the pickup place' : b.drop.name, fromSub: dayTime(b.leave), toSub: b.route?.local == true ? '${b.route!.minutes ~/ 60} hours, ${b.km} km' : '${b.km} km'),
         const Padding(padding: EdgeInsets.symmetric(vertical: 18), child: Divider()),
         if (b.waiting && b.offer != b.listed) Padding(padding: const EdgeInsets.only(bottom: 8), child: Pair('Listed price', rupees(b.listed))),
         Pair(b.fare != null ? 'Agreed fare' : b.offerBy == 'driver' ? "Driver's price" : driver ? "Customer's offer" : 'Your offer', rupees(b.price), bold: true, big: true),
         const Gap(8),
-        TermsList(b.terms),
+        TermsList(b.terms, km: b.km, hours: b.route?.local == true ? b.route!.minutes ~/ 60 : null),
         if (b.note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text('Note: ${b.note}')),
+        if (b.me != 'admin' && (app.me?.settings.supportPhone ?? '').isNotEmpty) ...[const Gap(14), Line(Ph.support, 'Need help with this trip?', () => callPhone(context, app.me!.settings.supportPhone), text: 'Call our team, ${app.me!.settings.supportPhone}')],
         if (b.fare != null && !b.closed) TextButton.icon(style: TextButton.styleFrom(foregroundColor: C.ink, alignment: Alignment.centerLeft, padding: EdgeInsets.zero), onPressed: () => openWhatsApp(context, _agreement(b)), icon: const Icon(Ph.whatsapp, size: 22), label: Text(b.status == 'done' ? 'Send the receipt on WhatsApp' : 'Send the fare agreement on WhatsApp', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, decoration: TextDecoration.underline))),
         if (b.status == 'done' && driver) ...[
           const Gap(18),
@@ -185,7 +196,10 @@ class _BookingPageState extends State<BookingPage> {
 
   List<Widget> _footer(BuildContext context, Booking b, bool myTurn) => [
     if (myTurn) ...[
-      Btn('Agree to ${rupees(b.offer)}', () => _do('booking.accept', const {}, 'The ride is booked.'), look: Look.go),
+      Btn('Agree to ${rupees(b.offer)}', () async {
+        await askPlace(context, driver: b.isDriver);
+        await _do('booking.accept', const {}, 'The ride is booked.');
+      }, look: Look.go),
       Row(
         children: [
           if (b.isDriver) Expanded(child: Btn('Offer price', () => _counter(context, b), look: Look.line)),
@@ -195,9 +209,10 @@ class _BookingPageState extends State<BookingPage> {
       ),
     ] else if (b.waiting && b.me != 'admin')
       Btn('Withdraw', () => _do('booking.decline'), look: Look.line),
+    if (b.isDriver && b.status == 'confirmed' && b.readyAt == null && b.leave.difference(DateTime.now()).inHours < 12) Btn('Yes, I am coming on time', () => _do('booking.ready', const {}, 'We told the customer.'), look: Look.go),
     if (b.active && b.isDriver)
       switch (b.status) {
-        'confirmed' => Btn('I have reached pickup', () => _do('booking.arrived'), look: Look.go),
+        'confirmed' => Btn('I have reached pickup', () => _do('booking.arrived'), look: b.readyAt == null && b.leave.difference(DateTime.now()).inHours < 12 ? Look.line : Look.go),
         'arrived' => Btn('Enter start code', () => _start(context, b), look: Look.go),
         _ => Btn('Complete trip', () => _finish(context, b), look: Look.go),
       },
@@ -211,12 +226,17 @@ class _BookingPageState extends State<BookingPage> {
       ),
     if (b.status == 'done' && b.me == 'customer')
       b.rating == null ? Btn('Rate this trip', () => context.open<void>(RatePage(b))) : const Good('Thank you for rating this trip.', icon: Ph.check),
-    if (b.closed && b.me == 'customer')
-      Btn('Find another driver', () {
+    if ((b.closed || b.status == 'done') && b.me == 'customer')
+      Btn(b.closed ? 'Find another driver' : 'Book this route again', () {
         final app = context.read, day = dayKey(b.leave).compareTo(dayKey()) >= 0 ? dayKey(b.leave) : dayKey();
-        app.setSearch(from: b.pickup, to: b.drop, people: b.people, date: day);
+        app.setSearch(from: b.pickup, to: b.route?.local == true ? null : b.drop, people: b.people, date: day);
+        if (b.route?.local == true) {
+          app.setTrip(kind: Kind.local, hours: b.route!.minutes ~/ 60);
+          context.open<void>(const PostRequestPage(kind: Kind.local));
+          return;
+        }
         context.open<void>(ResultsPage(from: b.pickup, to: b.drop, people: b.people, date: day));
-      }),
+      }, look: b.closed ? Look.main : Look.line),
   ];
 
   void _counter(BuildContext c, Booking b) => askText(
@@ -283,7 +303,7 @@ class _BookingPageState extends State<BookingPage> {
   String _link(BuildContext c, Booking b) => '${c.read.server['shareUrl'] ?? ''}${b.share}';
 
   void _share(BuildContext c, Booking b) {
-    final link = _link(c, b), text = 'Follow my cab live, ${b.pickup.short} to ${b.drop.short}. Car ${Plate.spaced(b.driver.plate)}, driver ${b.driver.name}: $link';
+    final link = _link(c, b), text = 'Follow my cab live, ${way(b.pickup, b.drop)}. Car ${Plate.spaced(b.driver.plate)}, driver ${b.driver.name}: $link';
     sheet<void>(c, 'Share live location', (ctx) => [
       const Text('Anyone with the link sees the car moving on a map, without the app. It stops when the trip ends.', style: T.muted),
       Btn('Send on WhatsApp', () => openWhatsApp(ctx, text), icon: Ph.whatsapp),
@@ -331,6 +351,78 @@ class _BookingPageState extends State<BookingPage> {
         }, look: Look.line),
         Btn('Close', () => ctx.close(), look: Look.plain),
       ],
+    );
+  }
+}
+
+/// Asks for location before a ride is confirmed, with the reason first. A "Not now" never stops the booking.
+Future<void> askPlace(BuildContext c, {required bool driver}) async {
+  final app = c.read, ok = !app.backend.preview && await Tracking.allowed();
+  if (ok && (driver || app.shareSpot)) return;
+  if (app.backend.preview && (driver ? _shownDriver : app.shareSpot)) return;
+  if (!c.mounted) return;
+  final yes = await sheet<bool>(
+    c,
+    driver ? 'Let your customer see your car' : 'Let your driver find you',
+    (ctx) => [
+      Text(driver ? 'DirektCab collects your location to show your car to the customer during a booking, even when the app is closed or not in use.' : 'From 3 hours before pickup until the trip starts, your driver sees where you are standing. At all other times it is off.'),
+      Text(driver ? 'It starts with the ride and stops when the trip ends, or when you tap Stop.' : 'Only the driver of your confirmed ride sees it, and you can turn it off in the booking.', style: T.muted),
+      Btn('Allow location', () => ctx.close(true), look: Look.go, icon: Ph.gps),
+      Btn('Not now', () => ctx.close(false), look: Look.line),
+    ],
+  );
+  if (yes != true) return;
+  if (app.backend.preview) {
+    driver ? _shownDriver = true : app.shareSpot = true;
+    return;
+  }
+  final problem = await Tracking.allow();
+  if (problem != null) return app.say(problem, error: true);
+  if (!driver) {
+    app
+      ..shareSpot = true
+      ..savePrefs();
+  }
+}
+
+bool _shownDriver = false;
+
+class _SpotBox extends StatefulWidget {
+  const _SpotBox(this.b);
+  final Booking b;
+  @override
+  State<_SpotBox> createState() => _SpotBoxState();
+}
+
+class _SpotBoxState extends State<_SpotBox> {
+  Future<void> _flip(bool v) async {
+    final app = context.read;
+    if (v) {
+      await askPlace(context, driver: false);
+      if (app.shareSpot) app.spot.start(widget.b.id);
+    } else {
+      app
+        ..shareSpot = false
+        ..savePrefs();
+      await app.spot.off(widget.b.id);
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final on = context.app.shareSpot;
+    return Box(
+      pad: 14,
+      child: Row(
+        children: [
+          Icon(on ? Ph.gps : Ph.gpsOff, color: on ? C.good : C.muted),
+          const Gap(12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('Show the driver where I am', style: T.strong), Text(on ? 'On until the trip starts, while the app is open.' : 'Off. The driver goes to the pickup address.', style: T.muted)])),
+          const Gap(8),
+          Switch(value: on, onChanged: _flip),
+        ],
+      ),
     );
   }
 }

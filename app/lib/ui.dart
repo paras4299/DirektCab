@@ -70,8 +70,8 @@ Future<void> payUpi(BuildContext c, {required String id, required String name, r
     openUri(c, Uri.parse('upi://pay?pa=${Uri.encodeComponent(id)}&pn=${Uri.encodeComponent(name)}&am=$amount&cu=INR&tn=${Uri.encodeComponent(note)}'), 'No UPI app was found. Pay to $id in your UPI app.');
 
 /// A free call inside the app. The number stays private.
-void callDriver(BuildContext c, Driver d) => unawaited(c.read.calls.start({'driverId': d.id}, name: d.name, photo: d.photo));
-Future<void> openWhatsApp(BuildContext c, String text, {String? phone}) => openUri(c, Uri.parse('https://wa.me/${phone == null ? '' : '91$phone'}?text=${Uri.encodeComponent(text)}'), 'WhatsApp could not open on this device.');
+void callDriver(BuildContext c, Driver d) => !(c.read.me?.settings.calls ?? true) ? (d.phone != null ? unawaited(callPhone(c, d.phone!)) : c.read.say('Calls are off right now. Send a chat message.')) : unawaited(c.read.calls.start({'driverId': d.id}, name: d.name, photo: d.photo));
+Future<void> openWhatsApp(BuildContext c, String text, {String? phone}) => openUri(c, Uri.parse('https://wa.me/${phone == null ? '' : phone.length == 10 ? '91$phone' : phone.replaceAll(RegExp(r'\D'), '')}?text=${Uri.encodeComponent(text)}'), 'WhatsApp could not open on this device.');
 Future<void> shareText(BuildContext c, String text) async {
   final app = c.read, box = c.findRenderObject() as RenderBox?;
   try {
@@ -90,7 +90,7 @@ Uri mapsRoute(Place to, {Place? from}) => Uri.parse('https://www.google.com/maps
 Future<void> openMaps(BuildContext c, Uri uri) => openUri(c, uri, 'Google Maps could not open on this device.');
 
 /* ---------- buttons ---------- */
-enum Look { main, line, dark, danger, plain, go }
+enum Look { main, line, dark, danger, plain, go, white }
 
 class Btn extends StatefulWidget {
   const Btn(this.label, this.onTap, {super.key, this.look = Look.main, this.icon, this.small = false});
@@ -126,9 +126,10 @@ class _BtnState extends State<Btn> {
       Look.line => (C.fill, C.ink),
       Look.danger => (C.bad, C.white),
       Look.plain => (Colors.transparent, C.ink),
+      Look.white => (C.white, C.ink),
     };
     final text = Text(widget.label, textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, height: 1.2, decoration: widget.look == Look.plain ? TextDecoration.underline : null));
-    return FilledButton(
+    return Press(on: widget.onTap != null, child: FilledButton(
       onPressed: widget.onTap == null ? null : _tap,
       style: FilledButton.styleFrom(
         backgroundColor: bg,
@@ -146,7 +147,7 @@ class _BtnState extends State<Btn> {
           : widget.icon == null
           ? text
           : Row(mainAxisSize: MainAxisSize.min, children: [Padding(padding: const EdgeInsets.only(bottom: 2), child: Icon(widget.icon, size: widget.small ? 20 : 22)), if (widget.label.isNotEmpty) const SizedBox(width: 8), if (widget.label.isNotEmpty) Flexible(child: text)]),
-    );
+    ));
   }
 }
 
@@ -158,6 +159,144 @@ class RoundBtn extends StatelessWidget {
   final Color color, ink;
   @override
   Widget build(BuildContext context) => IconButton(onPressed: onTap, tooltip: label, icon: Icon(icon, size: 23), style: IconButton.styleFrom(backgroundColor: color, foregroundColor: ink, minimumSize: const Size(48, 48)));
+}
+
+/// Gives a little under the finger, so every tap feels answered at once.
+class Press extends StatefulWidget {
+  const Press({super.key, required this.child, this.on = true});
+  final Widget child;
+  final bool on;
+  @override
+  State<Press> createState() => _PressState();
+}
+
+class _PressState extends State<Press> {
+  bool _down = false;
+  void _set(bool v) {
+    if (widget.on && v != _down) setState(() => _down = v);
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: (_) => _set(true),
+    onPointerUp: (_) => _set(false),
+    onPointerCancel: (_) => _set(false),
+    child: AnimatedScale(scale: _down && !MediaQuery.disableAnimationsOf(context) ? .975 : 1, duration: const Duration(milliseconds: 110), curve: Curves.easeOut, child: widget.child),
+  );
+}
+
+/// Lets the parts of a page settle in one after the other, once, when the page first has its data.
+class Settle extends StatefulWidget {
+  const Settle({super.key, required this.child, this.step = 0});
+  final Widget child;
+  final int step;
+  @override
+  State<Settle> createState() => _SettleState();
+}
+
+class _SettleState extends State<Settle> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 340));
+  late final Animation<double> _a = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
+  Timer? _wait;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_c.isAnimating || _c.isCompleted || _wait != null) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _c.value = 1;
+    } else {
+      _wait = Timer(Duration(milliseconds: 45 * widget.step.clamp(0, 7)), () => mounted ? _c.forward() : null);
+    }
+  }
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(opacity: _a, child: SlideTransition(position: Tween(begin: const Offset(0, .06), end: Offset.zero).animate(_a), child: widget.child));
+}
+
+/// Grey shapes in the place of what is coming, instead of a spinner on an empty page.
+class Skeleton extends StatefulWidget {
+  const Skeleton({super.key});
+  @override
+  State<Skeleton> createState() => _SkeletonState();
+}
+
+class _SkeletonState extends State<Skeleton> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 850), lowerBound: .45)..repeat(reverse: true);
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget bar(double w, double h, [double r = 8]) => Container(width: w, height: h, decoration: BoxDecoration(color: C.press, borderRadius: BorderRadius.circular(r)));
+    return Semantics(
+      label: 'Loading',
+      child: FadeTransition(
+        opacity: _c,
+        child: ListView(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+          children: [
+            bar(double.infinity, 128, 16),
+            for (var i = 0; i < 5; i++) Padding(padding: const EdgeInsets.only(top: 26), child: Row(children: [bar(52, 52, 26), const SizedBox(width: 14), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [bar(170, 16), const SizedBox(height: 9), bar(110, 13)])), bar(58, 20)])),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Asks before the app closes. Nobody leaves by a tap on Back that was meant for a page.
+Future<void> askToClose(BuildContext c) async {
+  final yes = await showDialog<bool>(
+    context: c,
+    builder: (ctx) => Dialog(
+      backgroundColor: C.white,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 26, 22, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Do you want to close DirektCab?', style: T.head),
+            const SizedBox(height: 6),
+            const Text('Your bookings stay, and we still send you messages about them.', style: T.muted),
+            const SizedBox(height: 20),
+            Row(children: [Expanded(child: Btn('Yes, close', () => ctx.close(true), look: Look.line)), const SizedBox(width: 10), Expanded(child: Btn('No, stay', () => ctx.close(false)))]),
+          ],
+        ),
+      ),
+    ),
+  );
+  if (yes == true) await SystemNavigator.pop();
+}
+
+/// The first page: Back asks, or does [onBack] when there is one.
+class AskClose extends StatelessWidget {
+  const AskClose({super.key, required this.child, this.onBack});
+  final Widget child;
+  final VoidCallback? onBack;
+  @override
+  Widget build(BuildContext context) => PopScope(canPop: false, onPopInvokedWithResult: (did, _) => did ? null : onBack != null ? onBack!() : unawaited(askToClose(context)), child: BackHome(onBack: onBack, child: child));
+}
+
+/// Tells the title bar of a first page where its back arrow leads. Without it there is no arrow.
+class BackHome extends InheritedWidget {
+  const BackHome({super.key, required this.onBack, required super.child});
+  final VoidCallback? onBack;
+  @override
+  bool updateShouldNotify(BackHome old) => (old.onBack == null) != (onBack == null);
 }
 
 /* ---------- boxes and text ---------- */
@@ -183,7 +322,7 @@ class Box extends StatelessWidget {
         ),
       ),
     );
-    return onTap == null ? box : Semantics(button: true, container: true, child: box);
+    return onTap == null ? box : Semantics(button: true, container: true, child: Press(child: box));
   }
 }
 
@@ -290,7 +429,7 @@ class ServerImage extends StatelessWidget {
     builder: (c, s) {
       final none = fallback ?? SizedBox(width: width, height: height ?? 200, child: Center(child: s.hasError ? const Text('This file could not be opened.') : const CircularProgressIndicator()));
       if (!s.hasData) return none;
-      return Image.memory(s.data!, width: width, height: height, fit: fit, gaplessPlayback: true, semanticLabel: label, cacheWidth: width == null ? null : (width! * MediaQuery.devicePixelRatioOf(c)).round(), errorBuilder: (_, _, _) => fallback ?? const Padding(padding: EdgeInsets.all(24), child: Text('This is a PDF or a file that cannot be shown here.')));
+      return Image.memory(s.data!, width: width, height: height, fit: fit, gaplessPlayback: true, semanticLabel: label, cacheWidth: width == null || !width!.isFinite ? null : (width! * MediaQuery.devicePixelRatioOf(c)).round(), errorBuilder: (_, _, _) => fallback ?? const Padding(padding: EdgeInsets.all(24), child: Text('This is a PDF or a file that cannot be shown here.')));
     },
   );
 }
@@ -314,7 +453,7 @@ class Empty extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 12),
-    child: Column(
+    child: Column(mainAxisSize: MainAxisSize.min,
       children: [
         if (icon != null) Icon(icon, size: 44, color: C.ink),
         if (icon != null) const SizedBox(height: 12),
@@ -499,15 +638,33 @@ class Screen extends StatelessWidget {
   }
 }
 
-AppBar bar(String title, {String? sub, List<Widget>? actions}) => AppBar(
-  toolbarHeight: 62,
-  titleSpacing: 20,
-  title: Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [Text(title, maxLines: 1, overflow: TextOverflow.ellipsis), if (sub != null) Text(sub, style: T.muted, maxLines: 1, overflow: TextOverflow.ellipsis)],
-  ),
-  actions: actions == null ? null : [...actions, const SizedBox(width: 8)],
-);
+PreferredSizeWidget bar(String title, {String? sub, List<Widget>? actions}) => _Bar(title, sub, actions);
+
+/// Every page has the same way back at the same place.
+class _Bar extends StatelessWidget implements PreferredSizeWidget {
+  const _Bar(this.title, this.sub, this.actions);
+  final String title;
+  final String? sub;
+  final List<Widget>? actions;
+  @override
+  Size get preferredSize => const Size.fromHeight(62);
+  @override
+  Widget build(BuildContext context) {
+    final back = Navigator.canPop(context) ? () => unawaited(Navigator.maybePop(context)) : context.dependOnInheritedWidgetOfExactType<BackHome>()?.onBack;
+    return AppBar(
+      toolbarHeight: 62,
+      automaticallyImplyLeading: false,
+      leadingWidth: 64,
+      leading: back == null ? null : Padding(padding: const EdgeInsets.only(left: 10), child: Center(child: IconButton(tooltip: 'Back', onPressed: back, icon: const Icon(Ph.back, size: 25), style: IconButton.styleFrom(minimumSize: const Size(48, 48))))),
+      titleSpacing: back == null ? 20 : 4,
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [Text(title, maxLines: 1, overflow: TextOverflow.ellipsis), if (sub != null) Text(sub!, style: T.muted, maxLines: 1, overflow: TextOverflow.ellipsis)],
+      ),
+      actions: actions == null ? null : [...actions!, const SizedBox(width: 8)],
+    );
+  }
+}
 
 class Footer extends StatelessWidget {
   const Footer(this.children, {super.key});
@@ -579,14 +736,14 @@ class LoadState<V> extends State<Load<V>> {
     if (_data != null) return widget.build(context, _data as V, again);
     return Scaffold(
       appBar: bar(widget.title),
-      body: Center(
-        child: _error == null
-            ? const CircularProgressIndicator(color: C.ink, semanticsLabel: 'Loading')
-            : Empty(_error!, 'Try again in a moment.', icon: Ph.offline, button: 'Try again', onTap: () async {
+      body: _error == null
+          ? const Skeleton()
+          : Center(
+              child: Empty(_error!, 'Try again in a moment.', icon: Ph.offline, button: 'Try again', onTap: () async {
                 setState(() => _error = null);
                 await again();
               }),
-      ),
+            ),
     );
   }
 }
@@ -664,40 +821,72 @@ class FloatBtn extends StatelessWidget {
 }
 
 /// A sheet over a full-screen map. The person can pull it up to read and down to see the road.
-class MapSheet extends StatelessWidget {
+class MapSheet extends StatefulWidget {
   const MapSheet({super.key, required this.map, required this.children, this.top = const [], this.start = .56, this.footer, this.onRefresh});
   final Widget map;
   final List<Widget> children, top;
   final List<Widget>? footer;
   final double start;
   final Future<void> Function()? onRefresh;
+
+  /// How far the sheet comes up when it is pulled down: the rest is map.
+  static const low = .24;
+  @override
+  State<MapSheet> createState() => _MapSheetState();
+}
+
+class _MapSheetState extends State<MapSheet> {
+  late final _part = ValueNotifier<double>(widget.start);
+  @override
+  void dispose() {
+    _part.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     body: LayoutBuilder(
-      builder: (context, box) => Stack(
-        children: [
-          Positioned(left: 0, right: 0, top: 0, height: box.maxHeight * (1 - start) + 24, child: map),
-          Positioned(left: 14, right: 14, top: MediaQuery.paddingOf(context).top + 10, child: Row(children: top)),
-          DraggableScrollableSheet(
-            initialChildSize: start,
-            minChildSize: start.clamp(.2, .5) < start ? start - .22 : start,
-            maxChildSize: .92,
-            snap: true,
-            snapSizes: [start],
-            builder: (context, scroll) => DecoratedBox(
-              decoration: const BoxDecoration(color: C.white, borderRadius: BorderRadius.vertical(top: Radius.circular(20)), boxShadow: [BoxShadow(color: Color(0x29000000), blurRadius: 18, offset: Offset(0, -2))]),
-              child: ListView(
-                controller: scroll,
-                padding: const EdgeInsets.fromLTRB(20, 10, 20, 32),
-                children: [Center(child: Container(width: 40, height: 4, margin: const EdgeInsets.only(bottom: 16), decoration: BoxDecoration(color: const Color(0xFFCFCFCF), borderRadius: BorderRadius.circular(2)))), ...children],
+      builder: (context, box) => NotificationListener<DraggableScrollableNotification>(
+        onNotification: (n) {
+          _part.value = n.extent;
+          return false;
+        },
+        child: Stack(
+          children: [
+            Positioned.fill(bottom: box.maxHeight * MapSheet.low - 24, child: MapCover(part: _part, height: box.maxHeight, start: widget.start, child: widget.map)),
+            Positioned(left: 14, right: 14, top: MediaQuery.paddingOf(context).top + 10, child: Row(children: widget.top)),
+            DraggableScrollableSheet(
+              initialChildSize: widget.start,
+              minChildSize: MapSheet.low,
+              maxChildSize: .92,
+              snap: true,
+              snapSizes: [widget.start],
+              builder: (context, scroll) => DecoratedBox(
+                decoration: const BoxDecoration(color: C.white, borderRadius: BorderRadius.vertical(top: Radius.circular(20)), boxShadow: [BoxShadow(color: Color(0x29000000), blurRadius: 18, offset: Offset(0, -2))]),
+                child: ListView(
+                  controller: scroll,
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 32),
+                  children: [Center(child: Container(width: 40, height: 4, margin: const EdgeInsets.only(bottom: 16), decoration: BoxDecoration(color: const Color(0xFFCFCFCF), borderRadius: BorderRadius.circular(2)))), ...widget.children],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
-    bottomNavigationBar: footer == null || footer!.isEmpty ? null : Footer(footer!),
+    bottomNavigationBar: widget.footer == null || widget.footer!.isEmpty ? null : Footer(widget.footer!),
   );
+}
+
+/// Tells the map how much of it a sheet hides, so that buttons and the route stay in view.
+class MapCover extends InheritedWidget {
+  const MapCover({super.key, required this.part, required this.height, required this.start, required super.child});
+  final ValueNotifier<double> part;
+  final double height, start;
+  double hidden(double part) => ((part - MapSheet.low) * height + 24).clamp(24.0, height);
+  static MapCover? of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<MapCover>();
+  @override
+  bool updateShouldNotify(MapCover old) => old.height != height || old.start != start;
 }
 
 class Gap extends StatelessWidget {
@@ -766,15 +955,154 @@ class Fare extends StatelessWidget {
   );
 }
 
+/// What is in the fare and what is not, each with its own picture.
 class TermsList extends StatelessWidget {
-  const TermsList(this.t, {super.key});
+  const TermsList(this.t, {super.key, this.km, this.hours});
   final Terms t;
+  final int? km, hours;
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) {
+    final more = t.extraKm == null ? null : '${rupees(t.extraKm!)} for each km after that';
+    final yes = [
+      if (hours != null) (Ph.timer, '$hours hours included', 'Counted from pickup until you are dropped back'),
+      if (km != null && km! > 0) (Ph.gauge, '$km km included', more),
+      (Ph.fuel, 'Fuel included', 'You do not pay for petrol, diesel or CNG'),
+      if (t.toll) (Ph.receipt, 'Toll and state tax included', null),
+      if (t.allowance) (Ph.driverHat, 'Driver allowance included', 'Food and night stay of the driver'),
+      if (t.parking) (Ph.parking, 'Parking included', null),
+      if (t.waitFree > 0) (Ph.clock, '${plural(t.waitFree, 'hour')} free waiting', null),
+    ];
+    final no = [
+      if (!t.toll) (Ph.receipt, 'Toll and state tax', 'You pay what the receipt says'),
+      if (!t.allowance) (Ph.driverHat, 'Driver allowance', 'Ask the driver how much'),
+      if (!t.parking) (Ph.parking, 'Parking', 'You pay what the receipt says'),
+    ];
+    Widget row((IconData, String, String?) x, bool good) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 46,
+            height: 42,
+            child: Stack(
+              children: [
+                Container(width: 40, height: 40, decoration: BoxDecoration(color: good ? C.goodSoft : C.badSoft, borderRadius: BorderRadius.circular(12)), child: Icon(x.$1, size: 23, color: good ? C.good : C.bad)),
+                Positioned(right: 0, bottom: 0, child: Container(width: 17, height: 17, decoration: BoxDecoration(color: good ? C.good : C.bad, shape: BoxShape.circle, border: Border.all(color: C.white, width: 1.5)), child: Icon(good ? Ph.check : Ph.plus, size: 10, color: C.white))),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(x.$2, style: const TextStyle(height: 1.3, fontWeight: FontWeight.w600)), if (x.$3 != null) Text(x.$3!, style: T.muted.copyWith(height: 1.3))])),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final x in yes) row(x, true),
+        if (no.isNotEmpty) const Padding(padding: EdgeInsets.only(top: 12, bottom: 2), child: Text('You pay extra', style: TextStyle(fontWeight: FontWeight.w700))),
+        for (final x in no) row(x, false),
+      ],
+    );
+  }
+}
+
+/// A picture of the car type. The driver's own photo comes first when there is one.
+class CarPic extends StatelessWidget {
+  const CarPic(this.type, {super.key, this.width = 110, this.photo});
+  final String? type, photo;
+  final double width;
+  @override
+  Widget build(BuildContext context) {
+    final drawn = Image.asset('assets/images/car_${carTypes.containsKey(type) ? type : 'sedan'}.png', width: width, height: width / 2, fit: BoxFit.contain, filterQuality: FilterQuality.medium, excludeFromSemantics: true);
+    return photo == null ? drawn : ClipRRect(borderRadius: BorderRadius.circular(10), child: ServerImage(photo!, label: 'The car', width: width, height: width * .68, fallback: drawn));
+  }
+}
+
+/// A few facts side by side, each a picture with few words.
+class IconSteps extends StatelessWidget {
+  const IconSteps(this.l, {super.key, this.arrows = false});
+  final List<(IconData, String)> l;
+  final bool arrows;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(6, 16, 6, 12),
+    decoration: BoxDecoration(color: C.sign, borderRadius: BorderRadius.circular(16)),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (i, (icon, text)) in l.indexed) ...[
+          if (i > 0 && arrows) const Padding(padding: EdgeInsets.only(top: 12), child: Icon(Ph.next, size: 18, color: Color(0xFFBFE0CD))),
+          Expanded(child: Column(children: [Container(width: 44, height: 44, decoration: const BoxDecoration(color: C.yellow, shape: BoxShape.circle), child: Icon(icon, size: 24)), const SizedBox(height: 8), Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Text(text, textAlign: TextAlign.center, style: const TextStyle(color: C.white, fontSize: 15, height: 1.2, fontWeight: FontWeight.w600)))])),
+        ],
+      ],
+    ),
+  );
+}
+
+/// Seats, bags and AC in one line of small pictures.
+class CarFacts extends StatelessWidget {
+  const CarFacts(this.d, {super.key});
+  final Driver d;
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 12,
+    runSpacing: 4,
     children: [
-      for (final (name, value, good) in [('Toll and state tax', t.toll ? 'Included' : 'Extra', t.toll), ('Parking', t.parking ? 'Included' : 'Extra', t.parking), ('Driver allowance', t.allowance ? 'Included' : 'Extra', t.allowance), ('Free waiting', t.waitFree == 0 ? 'None' : plural(t.waitFree, 'hour'), true), if (t.extraKm != null) ('Extra distance', '${rupees(t.extraKm!)} per km', true)])
-        Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Row(children: [Expanded(child: Text(name, style: T.muted.copyWith(fontSize: 16))), Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: good ? C.ink : C.bad))])),
+      for (final (icon, text, label) in [(Ph.people, '${d.seats}', plural(d.seats, 'seat')), (Ph.bag, '${d.luggage}', plural(d.luggage, 'bag')), (Ph.thermometer, d.ac ? 'AC' : 'No AC', d.ac ? 'AC' : 'No AC')])
+        Semantics(label: label, excludeSemantics: true, child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 19, color: C.muted), const SizedBox(width: 5), Padding(padding: const EdgeInsets.only(top: 3), child: Text(text, style: const TextStyle(fontSize: 15, height: 1.2, fontWeight: FontWeight.w600)))])),
     ],
+  );
+}
+
+/// A line of car types to choose from, each with its picture.
+class CarChoice extends StatelessWidget {
+  const CarChoice({super.key, required this.value, required this.onChanged, this.any = 'All cars', this.only});
+  final String? value;
+  final String any;
+  final Set<String>? only;
+  final ValueChanged<String?> onChanged;
+  static const names = {'hatchback': 'Small', 'sedan': 'Sedan', 'suv': 'SUV', 'tempo': 'Tempo'};
+  static const seats = {'hatchback': '4 seats', 'sedan': '4 seats', 'suv': '6 to 7 seats', 'tempo': '9 or more'};
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 96,
+    child: ListView(
+      scrollDirection: Axis.horizontal,
+      clipBehavior: Clip.none,
+      children: [
+        for (final k in <String?>[null, ...names.keys.where((k) => only == null || only!.contains(k))])
+          Padding(
+            padding: const EdgeInsets.only(right: 9),
+            child: Semantics(
+              button: true,
+              selected: value == k,
+              child: Press(
+                child: Material(
+                  color: value == k ? C.warm : C.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: value == k ? C.ink : C.line, width: value == k ? 2 : 1.5)),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => onChanged(k),
+                    child: SizedBox(
+                      width: k == null ? 84 : 104,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          SizedBox(height: 42, child: k == null ? const Icon(PhF.taxi, size: 31) : CarPic(k, width: 82)),
+                          const SizedBox(height: 4),
+                          Text(k == null ? any : names[k]!, style: const TextStyle(fontSize: 15, height: 1.15, fontWeight: FontWeight.w700)),
+                          if (k != null) Text(seats[k]!, style: const TextStyle(fontSize: 13, height: 1.25, color: C.muted)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
   );
 }
 
@@ -786,14 +1114,70 @@ bool formOk(GlobalKey<FormState> form) {
   return false;
 }
 
-/// The green of a highway sign behind the first lines of both home screens.
-class SignHead extends StatelessWidget {
-  const SignHead({super.key, required this.children});
-  final List<Widget> children;
+/// The yellow top of both home screens. Black on taxi yellow reads well in the sun.
+class HomeTop extends StatelessWidget {
+  const HomeTop({super.key, required this.title, required this.sub, required this.child, this.onSub});
+  final String title, sub;
+  final VoidCallback? onSub;
+  final Widget child;
   @override
   Widget build(BuildContext context) => AnnotatedRegion(
-    value: SystemUiOverlayStyle.light.copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: Colors.white),
-    child: ColoredBox(color: C.sign, child: Padding(padding: EdgeInsets.fromLTRB(16, MediaQuery.paddingOf(context).top + 8, 16, 18), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children))),
+    value: SystemUiOverlayStyle.dark.copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: Colors.white),
+    child: Stack(
+      children: [
+        const Positioned(left: 0, right: 0, top: 0, bottom: 54, child: DecoratedBox(decoration: BoxDecoration(color: C.yellow, borderRadius: BorderRadius.vertical(bottom: Radius.circular(26))))),
+        Padding(
+          padding: EdgeInsets.fromLTRB(16, MediaQuery.paddingOf(context).top + 10, 16, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      button: onSub != null,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: onSub,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 5, 4, 3),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: T.head), Row(mainAxisSize: MainAxisSize.min, children: [Flexible(child: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, height: 1.35, fontWeight: FontWeight.w600))), if (onSub != null) const Padding(padding: EdgeInsets.only(left: 5), child: Icon(Ph.down, size: 16))])]),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const _TopBell(),
+                ],
+              ),
+              const SizedBox(height: 14),
+              child,
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _TopBell extends StatelessWidget {
+  const _TopBell();
+  @override
+  Widget build(BuildContext context) {
+    final n = context.app.me?.unread ?? 0;
+    return Badge(isLabelVisible: n > 0, backgroundColor: C.bad, label: Text('$n'), offset: const Offset(-4, 4), child: RoundBtn(Ph.bell, n > 0 ? 'Notifications, $n new' : 'Notifications', () => context.app.openLink?.call(const {'view': 'notices'}), color: const Color(0x66FFFFFF)));
+  }
+}
+
+/// A white card that lies half on the yellow top.
+class TopCard extends StatelessWidget {
+  const TopCard({super.key, required this.children, this.pad = const EdgeInsets.all(14)});
+  final List<Widget> children;
+  final EdgeInsets pad;
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(color: C.white, borderRadius: BorderRadius.circular(18), boxShadow: const [BoxShadow(color: Color(0x26000000), blurRadius: 16, offset: Offset(0, 5))]),
+    child: Padding(padding: pad, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children)),
   );
 }
 

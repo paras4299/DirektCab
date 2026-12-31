@@ -1,7 +1,7 @@
 // Calls inside the app: who may call whom, ringing, and passing the connection details between the two phones.
 const RING = 45e3, GONE = 40e3;
 
-export function createCalls({ fail, id, limit, changed, notify, push, turn, DRV, ACTIVE }) {
+export function createCalls({ fail, id, limit, changed, notify, push, turn, DRV, ACTIVE, settings }) {
   const now = () => Date.now(), text = (v, n) => String(v ?? '').slice(0, n);
   const tell = (c, users, r, extra = {}) => changed(c, users, { t: 'call', id: r.id, status: r.status, ...extra });
   const other = (r, u) => u.id === r.caller ? r.callee : r.caller;
@@ -45,6 +45,7 @@ export function createCalls({ fail, id, limit, changed, notify, push, turn, DRV,
 
   const A = {
     async 'call.start'(c, q, u) {
+      if (!(await settings(c)).calls) fail(403, 'Calls inside the app are off right now.');
       const { to, driver } = await target(c, q, u); await limit('call' + u.id, 30, 36e5, 'Too many calls. Please try again later.'); await limit(`call${u.id}>${to}`, 6, 6e5, 'You called several times. Send a message, or try again in 10 minutes.');
       for (const k of [u.id, to].sort()) await c.q('select pg_advisory_xact_lock(hashtext($1))', ['call' + k]); // two people cannot call each other at the same moment
       await tidy(c, [u.id, to]); if (await c.one("select 1 from calls where status in ('ringing','active') and (caller=$1 or callee=$1)", [u.id])) fail(409, 'You are already on a call.');

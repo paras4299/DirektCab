@@ -124,3 +124,51 @@ class Tracking extends ChangeNotifier {
     if (on) notifyListeners();
   }
 }
+
+/// Shows the driver where the customer is standing. Only after a yes, only in the last hours before pickup, and only while the app is open.
+class Spot {
+  Spot(this.app);
+  final AppState app;
+  String? bookingId;
+  Timer? _timer;
+
+  void start(String id) {
+    if (bookingId == id || app.backend.preview) return;
+    stop();
+    bookingId = id;
+    _timer = Timer.periodic(const Duration(seconds: 25), (_) => _send());
+    _send();
+  }
+
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+    bookingId = null;
+  }
+
+  Future<void> _send() async {
+    final id = bookingId;
+    if (id == null) return;
+    try {
+      if (!await Tracking.allowed()) return stop();
+      final p = await Tracking.here();
+      if (bookingId != id) return;
+      final r = obj(await app.backend.call('booking.spot', {'id': id, 'lat': p.latitude, 'lng': p.longitude}));
+      if (r['stop'] == true && bookingId == id) stop();
+    } on ApiError catch (e) {
+      if (!e.offline && bookingId == id) stop();
+    } catch (_) {
+      // No position this time. The next try is in a moment.
+    }
+  }
+
+  /// Takes the place away from the driver's map again.
+  Future<void> off(String id) async {
+    stop();
+    try {
+      await app.backend.call('booking.spot', {'id': id, 'off': true});
+    } on ApiError {
+      return;
+    }
+  }
+}

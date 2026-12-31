@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,32 +10,40 @@ import 'account.dart';
 import 'customer.dart';
 import 'driver.dart';
 
-/// The first screen: the road network of India, and two clear ways in.
+/// The first screen: a cab driving down the real highway, and two clear ways in.
 class WelcomePage extends StatelessWidget {
   const WelcomePage({super.key});
+
+  void _join(BuildContext context, Role r) {
+    context.read.setRole(r);
+    context.open<void>(const SignUpPage());
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: C.yellow,
     body: Column(
       children: [
-        const Expanded(child: IgnorePointer(child: ExcludeSemantics(child: RideMap(center: LatLng(22.6, 72.4), zoom: 6.4, round: false)))),
+        const Expanded(child: IgnorePointer(child: ExcludeSemantics(child: _Highway()))),
         Container(
           color: C.yellow,
-          padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
+          padding: const EdgeInsets.fromLTRB(24, 26, 24, 12),
           child: SafeArea(
             top: false,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Align(alignment: Alignment.centerLeft, child: Image.asset('assets/images/logo_yellow.png', width: 156, semanticLabel: 'DirektCab')),
-                const Gap(18),
-                Text('Cabs already going your way', style: T.hero.copyWith(fontSize: 40, height: 1.02, letterSpacing: -1.4)),
+                Settle(child: Align(alignment: Alignment.centerLeft, child: Image.asset('assets/images/logo_yellow.png', width: 156, semanticLabel: 'DirektCab'))),
+                const Gap(16),
+                Settle(step: 1, child: Text('Cabs already going your way', style: T.hero.copyWith(fontSize: 38, height: 1.03, letterSpacing: -1.3))),
                 const Gap(8),
-                const Text('Agree on the fare with the driver. Pay the driver directly.'),
-                const Gap(24),
-                Btn('Create account', () => context.open<void>(const SignUpPage())),
+                const Settle(step: 2, child: Text('Agree on the fare with the driver. Pay the driver directly.')),
+                const Gap(22),
+                Settle(step: 3, child: Btn('I need a cab', () => _join(context, Role.customer), icon: PhF.taxi)),
                 const Gap(10),
-                Btn('Log in', () => context.open<void>(const LogInPage()), look: Look.plain),
+                Settle(step: 4, child: Btn('I drive a cab', () => _join(context, Role.driver), look: Look.white, icon: PhF.steering)),
+                const Gap(4),
+                Btn('I have an account. Log in', () => context.open<void>(const LogInPage()), look: Look.plain),
               ],
             ),
           ),
@@ -41,6 +51,39 @@ class WelcomePage extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Delhi to Mumbai, the busiest long road in the country, with one cab on its way.
+class _Highway extends StatefulWidget {
+  const _Highway();
+  @override
+  State<_Highway> createState() => _HighwayState();
+}
+
+class _HighwayState extends State<_Highway> {
+  static const _stops = [(28.61, 77.21), (28.02, 76.53), (27.55, 76.2), (26.91, 75.79), (26.45, 74.64), (25.75, 74.1), (24.58, 73.71), (23.6, 72.96), (23.02, 72.57), (22.31, 73.18), (21.7, 73.0), (21.17, 72.83), (20.37, 72.91), (19.69, 72.77), (19.08, 72.88)];
+  static final _road = RoadRoute.of({'pts': [for (final (a, b) in _stops) [a, b]], 'km': 1400, 'min': 1400, 'src': 'osrm'});
+  int _i = 4;
+  Timer? _timer;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _timer?.cancel();
+    } else {
+      _timer ??= Timer.periodic(const Duration(milliseconds: 1500), (_) => setState(() => _i = _i >= _stops.length - 2 ? 1 : _i + 1));
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RideMap(center: const LatLng(24.2, 74.4), zoom: 5.9, round: false, tools: false, route: _road, car: CarPosition(_stops[_i].$1, _stops[_i].$2, DateTime.now()), pad: EdgeInsets.fromLTRB(40, MediaQuery.paddingOf(context).top + 30, 40, 30));
 }
 
 mixin _Enter<W extends StatefulWidget> on State<W> {

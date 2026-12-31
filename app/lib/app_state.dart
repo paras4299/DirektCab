@@ -15,18 +15,23 @@ import 'tracking.dart';
 
 enum Role { customer, driver }
 
+/// What the customer needs today.
+enum Kind { oneWay, round, local, airport }
+
 enum Stage { loading, offline, update, login, home }
 
 /// What the whole app shares: who is logged in, the search, and live updates.
 class AppState extends ChangeNotifier {
   AppState(this.backend) {
     tracking = Tracking(this);
+    spot = Spot(this);
     push = Push(this);
     calls = Calls(this);
     _events = backend.events.listen(_onEvent);
   }
   final Backend backend;
   late final Tracking tracking;
+  late final Spot spot;
   late final Push push;
   late final Calls calls;
   late final StreamSubscription<Json> _events;
@@ -40,6 +45,26 @@ class AppState extends ChangeNotifier {
   Place? from, to;
   String date = dayAfter(1);
   int people = 2;
+  Kind kind = Kind.oneWay;
+
+  /// Pickup time in minutes after midnight, and the hours of a local ride.
+  int minute = 7 * 60, hours = 8;
+  String? back;
+
+  /// The moment of pickup.
+  DateTime get pickupAt => istMoment(date, minute ~/ 60, minute % 60);
+  String get backDay => back == null || back!.compareTo(date) < 0 ? dayFrom(date, 1) : back!;
+
+  void setTrip({Kind? kind, int? minute, int? hours, String? back}) {
+    this.kind = kind ?? this.kind;
+    this.minute = minute ?? this.minute;
+    this.hours = hours ?? this.hours;
+    this.back = back ?? this.back;
+    notifyListeners();
+  }
+
+  /// The customer agreed that the driver may see where he stands, in the last hours before pickup.
+  bool shareSpot = false;
 
   /// Goes up each time something changed on the server; screens listen and refresh.
   final changes = ValueNotifier<int>(0);
@@ -114,6 +139,7 @@ class AppState extends ChangeNotifier {
   Future<void> leave({bool tellServer = true}) async {
     await calls.hangUp();
     await tracking.stop();
+    spot.stop();
     if (tellServer) {
       await backend.signOut(pushToken: push.token);
     } else {
@@ -164,6 +190,7 @@ class AppState extends ChangeNotifier {
       if (p['from'] != null) from = Place.of(obj(p['from']));
       if (p['to'] != null) to = Place.of(obj(p['to']));
       people = (p['people'] as num? ?? 2).toInt();
+      shareSpot = p['spot'] == true;
       final d = p['date'] as String?;
       if (d != null && d.compareTo(dayKey()) >= 0) date = d;
     } catch (_) {
@@ -171,11 +198,11 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  void savePrefs() => unawaited(backend.writePrefs(jsonEncode({'role': role.name, 'from': from?.toJson(), 'to': to?.toJson(), 'people': people, 'date': date})).catchError((Object _) {}));
+  void savePrefs() => unawaited(backend.writePrefs(jsonEncode({'role': role.name, 'from': from?.toJson(), 'to': to?.toJson(), 'people': people, 'date': date, 'spot': shareSpot})).catchError((Object _) {}));
 
   void _onEvent(Json e) {
     switch (e['t']) {
-      case 'pos':
+      case 'pos' || 'spot':
         positions.add(e);
       case 'call':
         calls.event(e);
@@ -219,6 +246,25 @@ class AppState extends ChangeNotifier {
     return best == null ? 'Selected place' : '${d < .0025 ? '' : 'Near '}${best.name}';
   }
 
+  /// Towns and villages that fit what is typed, without internet. Names that start with it come first, and the ones close to [near] before the rest.
+  List<Place> townsLike(String text, {int max = 8, Place? near}) {
+    final q = text.trim().toLowerCase();
+    if (q.isEmpty) return cities.take(max).toList();
+    final starts = <Place>[], inside = <Place>[];
+    for (final c in cities) {
+      final n = c.name.toLowerCase();
+      if (n.startsWith(q)) {
+        starts.add(c);
+      } else if (n.contains(' $q')) {
+        inside.add(c);
+      }
+    }
+    final big = {for (final (i, c) in cities.take(400).indexed) c: i};
+    double rank(Place c) => c.name.toLowerCase() == q ? -1 : (big[c] ?? 400) / 400 + (near == null ? 0 : ((c.lat - near.lat).abs() + (c.lng - near.lng).abs()).clamp(0, 6) / 6);
+    starts.sort((a, b) => rank(a).compareTo(rank(b)));
+    return [...starts, ...inside].take(max).toList();
+  }
+
   Future<Place> nameOf(double lat, double lng) async {
     String? name;
     try {
@@ -231,6 +277,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    spot.stop();
     calls.dispose();
     _events.cancel();
     positions.close();

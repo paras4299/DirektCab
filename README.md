@@ -24,7 +24,7 @@ Rent a small Linux server with 2 GB memory and Docker. Point direktcab.in to its
     cp .env.example .env      # fill in the values
     docker compose up -d --build
 
-This starts the database, the server, https and a daily backup in `backups/`. Copy the backups to another place too. Open `https://direktcab.in/admin/`, log in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`, then open Settings for your UPI ID, plan price and support number.
+This starts the database, the server, https and a daily backup in `backups/`. Copy the backups to another place too. Open `https://direktcab.in/admin/`, log in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`, then open Prices and rules for your UPI ID, plan price and team phone, and App controls for what customers see.
 
 Values you need:
 
@@ -35,10 +35,18 @@ Values you need:
 | `RESEND_KEY`, `MAIL_FROM` | Optional: password codes by email, from resend.com. Without it, you give the code from Admin > Customers. |
 | `OLA_MAPS_KEY` | Address search and road routes, from maps.olakrutrim.com |
 | `TILE_URL`, `TILE_CREDIT` | Map pictures from a paid tile service |
+| `SAT_URL`, `SAT_CREDIT`, `SAT_ZOOM` | Satellite pictures from a paid service, its credit line and its deepest zoom, like 20 |
 | `FCM_SERVICE_ACCOUNT` | Optional: messages when the app is closed (Firebase) |
 | `RAZORPAY_...` | Optional: drivers pay the plan online. Webhook address: `https://direktcab.in/hooks/razorpay`, event `payment_link.paid` |
 
 Without `SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` and an https address the server does not start in real mode. This is on purpose.
+
+### What the admin controls
+
+- One driver: price, plan on or off, end date, payments, who sees the number, calendar, car details, papers, block, delete.
+- The whole app: driver number (after booking, always, or the DirektCab number), calendar, calls, requests, new accounts, a message on the home screen.
+- Aadhaar: drivers add a masked copy (first 8 digits hidden) and agree to it. After checking, use "Checked, delete copy". Ask a lawyer about the rules for keeping identity papers.
+- Every change is written down under Activity.
 
 ### Calls inside the app
 
@@ -54,6 +62,8 @@ Customers and drivers call each other over the internet, free of charge. Numbers
 Without keys the server uses public OpenStreetMap servers. They are for testing only.
 
 - Address search: https://operations.osmfoundation.org/policies/nominatim/ At most 1 request a second for the whole app, no search while typing, results must be kept, the credit must stay visible. The server follows these rules when you run one copy of it.
+- Suggestions while typing: photon.komoot.io, free for fair use, without a promise that it is up. The server sends at most one question a second and keeps every answer. `PHOTON_URL=off` turns it off; the 6,875 towns in the app still work.
+- Satellite pictures: Sentinel-2 cloudless by EOX, the 2016 layer (CC BY 4.0). It shows fields, rivers and towns, not single houses. The credit line must stay.
 - Map pictures: https://operations.osmfoundation.org/policies/tiles/
 - Routes: router.project-osrm.org is a demo server, not for a business.
 

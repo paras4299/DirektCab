@@ -182,7 +182,7 @@ class _RoundTripPageState extends State<RoundTripPage> {
       build: (context, d, again) {
         final g = d.go.where((t) => t.id == _go?.id).firstOrNull ?? d.go.firstOrNull, r = d.back.where((t) => t.id == _return?.id).firstOrNull ?? d.back.firstOrNull;
         final total = g != null && r != null ? g.fare + r.fare : null, usual = g?.usual != null && r?.usual != null ? g!.usual! + r!.usual! : null;
-        List<Widget> way(String title, List<Trip> l, Trip? on, void Function(Trip) pick, Place a, Place z) => [
+        List<Widget> leg(String title, List<Trip> l, Trip? on, void Function(Trip) pick, Place a, Place z) => [
           Heading(title),
           if (l.isEmpty) Box(onTap: () => context.open<void>(const PostRequestPage()), child: const Row(children: [Expanded(child: Text('No cab posted yet. Ask drivers for a price.', style: TextStyle(fontWeight: FontWeight.w600))), Icon(Ph.next, size: 20)])),
           for (final t in l.take(4))
@@ -228,9 +228,9 @@ class _RoundTripPageState extends State<RoundTripPage> {
                 ),
               ),
             const Gap(4),
-            ...way('${from.short} to ${to.short}', d.go, g, (t) => _go = t, from, to),
+            ...leg('${way(from, to)}', d.go, g, (t) => _go = t, from, to),
             const Gap(8),
-            ...way('${to.short} to ${from.short}', d.back, r, (t) => _return = t, to, from),
+            ...leg('${way(to, from)}', d.back, r, (t) => _return = t, to, from),
             const Text('You book each cab separately. The two drivers can be different.', style: T.muted),
           ],
         );

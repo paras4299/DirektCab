@@ -239,7 +239,7 @@ class OpenRequestRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('${r.from.short} to ${r.to.short}', style: T.strong),
+                  Text('${way(r.from, r.to)}', style: T.strong),
                   Text('${dayTime(r.leave)}, ${r.people} people${r.cars > 1 ? ', ${r.cars} cars' : ''}${r.budget == null ? '' : ', budget ${rupees(r.budget!)}'}', style: T.muted),
                   const Gap(6),
                   Wrap(spacing: 6, runSpacing: 6, children: [if (r.myPrice != null) Tag.good('You offered ${rupees(r.myPrice!)}'), if (r.onWay) const Tag.warm('On your way'), if (r.away != null) Tag(r.away == 0 ? 'In your town' : '${r.away} km from you'), Tag(r.offerCount == 0 ? 'No offers yet' : plural(r.offerCount, 'offer'))]),

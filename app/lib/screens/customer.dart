@@ -34,7 +34,7 @@ class ActiveCard extends StatelessWidget {
       children: [
         Icon(b.waiting ? Ph.hourglass : PhF.taxi, color: C.yellow, size: 30),
         const Gap(14),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(Tag.statusText[b.status]!, style: const TextStyle(color: C.yellow, fontWeight: FontWeight.w700)), Text('${b.pickup.short} to ${b.drop.short}', style: T.title), Text('${dayTime(b.leave)}, ${b.isDriver ? b.customerName : b.driver.name}', style: T.small.copyWith(color: const Color(0xFFCFCFCF)))])),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(Tag.statusText[b.status]!, style: const TextStyle(color: C.yellow, fontWeight: FontWeight.w700)), Text('${way(b.pickup, b.drop)}', style: T.title), Text('${dayTime(b.leave)}, ${b.isDriver ? b.customerName : b.driver.name}', style: T.small.copyWith(color: const Color(0xFFCFCFCF)))])),
         const Icon(Ph.next, size: 20),
       ],
     ),
@@ -78,25 +78,85 @@ class FromTo extends StatelessWidget {
       if (p != null) from ? app.setSearch(from: p) : app.setSearch(to: p);
     }
 
-    Widget part(String label, Place? p, bool from) => Semantics(
-      button: true,
+    return Stack(
+      alignment: Alignment.centerRight,
+      children: [
+        Column(children: [PlaceBox(fromLabel, app.from, () => pick(true), icon: Ph.pin), const Gap(8), PlaceBox(toLabel, app.to, () => pick(false), icon: PhF.pin)]),
+        Padding(padding: const EdgeInsets.only(right: 12), child: DecoratedBox(decoration: const BoxDecoration(shape: BoxShape.circle, boxShadow: [BoxShadow(color: Color(0x24000000), blurRadius: 6, offset: Offset(0, 2))]), child: RoundBtn(Ph.swap, 'Swap places', app.swap, color: C.white))),
+      ],
+    );
+  }
+}
+
+/// A large box with a picture, a small label and the chosen value.
+class PlaceBox extends StatelessWidget {
+  const PlaceBox(this.label, this.place, this.onTap, {super.key, this.icon = PhF.pin, this.empty = 'Choose a place'});
+  final String label, empty;
+  final Place? place;
+  final IconData icon;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => PickBox(icon, label, place?.name ?? empty, onTap, faint: place == null, end: 58);
+}
+
+class PickBox extends StatelessWidget {
+  const PickBox(this.icon, this.label, this.value, this.onTap, {super.key, this.faint = false, this.end = 10});
+  final IconData icon;
+  final String label, value;
+  final VoidCallback onTap;
+  final bool faint;
+  final double end;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    child: Material(
+      color: C.fill,
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => pick(from),
+        onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 13, 76, 10),
-          child: SizedBox(width: double.infinity, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(label, style: T.muted.copyWith(fontSize: 14)), Text(p?.name ?? 'Choose a place', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 19, height: 1.3, fontWeight: FontWeight.w700, color: p == null ? const Color(0xFF767676) : C.ink))])),
+          padding: EdgeInsets.fromLTRB(14, 11, end, 8),
+          child: Row(
+            children: [
+              Icon(icon, size: 25),
+              const Gap(12),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(label, maxLines: 1, style: T.muted.copyWith(fontSize: 14, height: 1.25)), Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 18, height: 1.3, fontWeight: FontWeight.w700, color: faint ? const Color(0xFF707070) : C.ink))])),
+            ],
+          ),
         ),
       ),
-    );
-    return Box(
-      pad: 0,
-      child: Stack(
-        alignment: Alignment.centerRight,
-        children: [
-          Column(children: [part(fromLabel, app.from, true), const Padding(padding: EdgeInsets.only(left: 18), child: Divider(color: Color(0xFFD9D9D9))), part(toLabel, app.to, false)]),
-          Padding(padding: const EdgeInsets.only(right: 14), child: RoundBtn(Ph.swap, 'Swap places', app.swap, color: C.white)),
-        ],
-      ),
+    ),
+  );
+}
+
+/// Day and pickup time side by side.
+class WhenRow extends StatelessWidget {
+  const WhenRow({super.key, this.back = false});
+
+  /// Shows the day to come back instead of the time.
+  final bool back;
+  @override
+  Widget build(BuildContext context) {
+    final app = context.app;
+    return Row(
+      children: [
+        Expanded(child: PickBox(Ph.calendar, back ? 'Going' : 'Pickup day', dayName(app.date), () async {
+          final d = await pickDay(context, app.date);
+          if (d != null) app.setSearch(date: d);
+        })),
+        const Gap(8),
+        Expanded(child: back
+            ? PickBox(Ph.calendarCheck, 'Coming back', dayName(app.backDay), () async {
+                final d = await pickDay(context, app.backDay);
+                if (d == null) return;
+                d.compareTo(app.date) < 0 ? app.say('Choose a day after you go.', error: true) : app.setTrip(back: d);
+              })
+            : PickBox(Ph.clock, 'Pickup time', clock(app.pickupAt), () async {
+                final t = await showTimePicker(context: context, initialTime: TimeOfDay(hour: app.minute ~/ 60, minute: app.minute % 60));
+                if (t != null) app.setTrip(minute: t.hour * 60 + t.minute);
+              })),
+      ],
     );
   }
 }
@@ -137,13 +197,14 @@ class _ResultsPageState extends State<ResultsPage> {
   final _load = GlobalKey<LoadState<({List<Trip> list, List<Json> days, bool alert})>>();
   late String _date = widget.date;
   var _sort = _Sort.price;
+  String? _type;
   Json get _q => {'pickup': widget.from.toJson(), 'drop': widget.to.toJson(), 'people': widget.people, 'date': _date};
 
   void _alert() {
     final max = TextEditingController();
     var any = false;
     sheet<void>(context, 'Tell me about new cabs', (ctx) => [
-      Text('${widget.from.short} to ${widget.to.short}. We send you a message when a driver posts this route.', style: T.muted),
+      Text('${way(widget.from, widget.to)}. We send you a message when a driver posts this route.', style: T.muted),
       StatefulBuilder(builder: (_, set) => Choice(options: {false: dayName(_date), true: 'Any day'}, value: any, onChanged: (v) => set(() => any = v))),
       Field('Highest price (optional)', max, number: true, max: 6, prefix: '₹', hint: 'Any price'),
       Btn('Turn on', () async {
@@ -156,17 +217,17 @@ class _ResultsPageState extends State<ResultsPage> {
   @override
   Widget build(BuildContext context) => Load<({List<Trip> list, List<Json> days, bool alert})>(
     key: _load,
-    title: '${widget.from.short} to ${widget.to.short}',
+    title: '${way(widget.from, widget.to)}',
     get: () async {
       final r = obj(await context.read.backend.call('search', _q));
       return (list: listOf(r['list'], Trip.of), days: listOf(r['days'], (j) => j), alert: r['alert'] == true);
     },
     build: (context, d, again) {
-      final list = [...d.list];
+      final types = {for (final t in d.list) t.driver!.carType}, on = types.contains(_type) ? _type : null, list = [for (final t in d.list) if (on == null || t.driver!.carType == on) t];
       list.sort((a, b) => switch (_sort) { _Sort.price => a.fare.compareTo(b.fare), _Sort.time => a.fit!.at.compareTo(b.fit!.at), _Sort.trust => (b.driver!.completed ?? 0).compareTo(a.driver!.completed ?? 0) });
       final low = d.days.map((x) => x['min'] as num?).nonNulls.fold<num?>(null, (a, b) => a == null || b < a ? b : a);
       return Screen(
-        title: '${widget.from.short} to ${widget.to.short}',
+        title: '${way(widget.from, widget.to)}',
         sub: plural(widget.people, 'passenger'),
         onRefresh: again,
         gap: 0,
@@ -189,13 +250,14 @@ class _ResultsPageState extends State<ResultsPage> {
               ],
             ),
           ),
-          const Gap(18),
+          const Gap(16),
+          if (types.length > 1) ...[CarChoice(value: on, only: types, onChanged: (v) => setState(() => _type = v)), const Gap(16)],
           if (list.length > 1) Choice(options: const {_Sort.price: 'Lowest fare', _Sort.time: 'Earliest', _Sort.trust: 'Most reliable'}, value: _sort, onChanged: (v) => setState(() => _sort = v)),
-          if (list.length > 1) const Gap(6),
+          if (list.length > 1) const Gap(14),
           if (list.isEmpty) Empty('No cabs on ${dayName(_date).toLowerCase()}', low == null ? 'Drivers post trips through the day. Ask for offers, or turn on an alert.' : 'Another day above has cabs. You can also ask drivers for offers.', icon: Ph.taxi),
-          for (final (i, t) in list.indexed) ...[if (i > 0) const Divider(), TripRow(t, () => context.open<void>(TripPage(id: t.id, pickup: widget.from, drop: widget.to, people: widget.people)))],
-          const Gap(20),
-          Box(
+          for (final (i, t) in list.indexed) Padding(padding: const EdgeInsets.only(bottom: 14), child: Settle(step: i, child: CabCard(t, () => context.open<void>(TripPage(id: t.id, pickup: widget.from, drop: widget.to, people: widget.people)), best: list.length > 1 && t.fare == list.map((x) => x.fare).reduce((a, b) => a < b ? a : b)))),
+          const Gap(6),
+          if (context.app.me?.settings.requests ?? true) Box(
             color: C.warm,
             onTap: () => context.open<void>(const PostRequestPage()),
             child: const Row(children: [Icon(Ph.megaphone, size: 30), Gap(14), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Let drivers send you offers', style: T.strong), Text('Post your trip. You choose the driver.', style: T.small)])), Icon(Ph.next, size: 20)]),
@@ -204,6 +266,81 @@ class _ResultsPageState extends State<ResultsPage> {
       );
     },
   );
+}
+
+/// One cab with its picture: what car, who drives, what is in it, what it costs.
+class CabCard extends StatelessWidget {
+  const CabCard(this.t, this.onTap, {super.key, this.best = false});
+  final Trip t;
+  final VoidCallback onTap;
+  final bool best;
+  @override
+  Widget build(BuildContext context) {
+    final d = t.driver!, off = t.usual == null ? 0 : ((t.usual! - t.fare) * 100 / t.usual!).round(), at = t.fit?.at ?? t.leave, km = t.fit?.km ?? 0;
+    return Box(
+      color: C.white,
+      border: best ? C.ink : C.line,
+      width: best ? 2 : 1.5,
+      pad: 0,
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 14, 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 112,
+                  child: Column(
+                    children: [
+                      Container(height: 78, width: 112, alignment: Alignment.center, decoration: BoxDecoration(color: C.fill, borderRadius: BorderRadius.circular(12)), child: CarPic(d.carType, width: 106, photo: d.photos.firstOrNull?.file)),
+                      const Gap(7),
+                      Text(CarChoice.names[d.carType] ?? 'Cab', style: T.muted.copyWith(fontSize: 14, height: 1.2)),
+                    ],
+                  ),
+                ),
+                const Gap(12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: Text(d.car, maxLines: 2, overflow: TextOverflow.ellipsis, style: T.title)), if (off > 0) Tag.good('$off% off')]),
+                      const Gap(4),
+                      CarFacts(d),
+                      const Gap(5),
+                      Row(children: [const Icon(Ph.road, size: 19, color: C.muted), const Gap(5), Flexible(child: Padding(padding: const EdgeInsets.only(top: 3), child: Text('$km km included', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, height: 1.2, fontWeight: FontWeight.w600))))]),
+                      const Gap(8),
+                      Wrap(crossAxisAlignment: WrapCrossAlignment.end, spacing: 8, children: [Text(rupees(t.fare), style: T.price.copyWith(fontSize: 27)), if (t.usual != null) Padding(padding: const EdgeInsets.only(bottom: 1), child: Text(rupees(t.usual!), semanticsLabel: 'usual fare ${rupees(t.usual!)}', style: T.muted.copyWith(decoration: TextDecoration.lineThrough, height: 1.2)))]),
+                      Text(t.terms.toll ? 'Toll included' : 'Toll extra', style: T.muted.copyWith(fontSize: 14, height: 1.3)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            color: best ? C.warm : C.fill,
+            padding: const EdgeInsets.fromLTRB(12, 9, 12, 8),
+            child: Row(
+              children: [
+                Face(name: d.name, photo: d.photo, size: 34),
+                const Gap(9),
+                Expanded(child: Row(children: [Flexible(child: Text(d.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, height: 1.2, fontWeight: FontWeight.w600))), if (d.rating != null) ...[const Gap(6), const Icon(PhF.star, size: 14, color: Color(0xFFE09F00)), const Gap(2), Text('${d.rating}', style: const TextStyle(fontSize: 15, height: 1.2, fontWeight: FontWeight.w700))] else ...[const Gap(6), Text('New', style: T.muted.copyWith(height: 1.2))]])),
+                const Gap(8),
+                const Icon(Ph.clock, size: 18),
+                const Gap(5),
+                Padding(padding: const EdgeInsets.only(top: 2), child: Text(clock(at), style: const TextStyle(fontSize: 16, height: 1.2, fontWeight: FontWeight.w700))),
+                if (best) const Padding(padding: EdgeInsets.only(left: 8), child: Tag('Lowest', color: C.ink, ink: C.white)),
+              ],
+            ),
+          ),
+          if (d.overcharge > 0) Container(color: C.badSoft, padding: const EdgeInsets.fromLTRB(14, 8, 14, 6), child: Text(plural(d.overcharge, 'overcharge report'), style: const TextStyle(fontSize: 14, height: 1.3, fontWeight: FontWeight.w700, color: C.bad))),
+        ],
+      ),
+    );
+  }
 }
 
 class _DayFare extends StatelessWidget {
@@ -259,7 +396,7 @@ class TripRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(clock(at), style: T.price),
-                    Text(showDay ? '${dayName(dayKey(at))}, ${t.from.short} to ${t.to.short}' : t.fit?.full == false ? 'On the way from ${t.from.short} to ${t.to.short}' : 'Straight to ${t.to.short}', style: T.muted.copyWith(height: 1.3)),
+                    Text(showDay ? '${dayName(dayKey(at))}, ${way(t.from, t.to)}' : t.fit?.full == false ? 'On the way from ${way(t.from, t.to)}' : 'Straight to ${t.to.short}', style: T.muted.copyWith(height: 1.3)),
                     const Gap(10),
                     Row(
                       children: [
@@ -403,6 +540,8 @@ class TripPage extends StatelessWidget {
           ),
         ),
         Btn('Send request', () async {
+          await askPlace(ctx, driver: false);
+          if (!ctx.mounted) return;
           String? made;
           final ok = await ctx.attempt(() async => made = obj(await app.backend.call('booking.request', {'tripId': t.id, 'pickup': pickup.toJson(), 'drop': drop.toJson(), 'people': people, 'offer': int.tryParse(price.text), 'note': note.text, if (other) 'passenger': {'name': name.text, 'phone': phone.text}}))['id'] as String);
           if (!ok || !ctx.mounted) return;
@@ -422,7 +561,7 @@ class TripPage extends StatelessWidget {
       final d = t.driver!, open = t.status == 'open' && t.fit != null;
       return MapSheet(
         start: .64,
-        map: RideMap(route: t.route, from: pickup, to: drop, round: false, pad: const EdgeInsets.fromLTRB(70, 130, 70, 60)),
+        map: RideMap(route: t.route, from: pickup, to: drop, round: false, pad: const EdgeInsets.fromLTRB(60, 130, 96, 60)),
         top: [
           FloatBtn(Ph.back, 'Back', () => context.close()),
           const Spacer(),
@@ -445,7 +584,16 @@ class TripPage extends StatelessWidget {
           ),
         ],
         children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(dayTime(t.fit?.at ?? t.leave), style: T.head), Text('${t.fit?.km ?? t.route?.km ?? 0} km, pickup time may move a little', style: T.muted)])), const Gap(10), Fare(t.fare, usual: t.usual)]),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(width: 126, height: 84, alignment: Alignment.center, decoration: BoxDecoration(color: C.fill, borderRadius: BorderRadius.circular(14)), child: CarPic(d.carType, width: 118, photo: d.photos.firstOrNull?.file)),
+              const Gap(14),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(d.car, style: T.head), Text('${CarChoice.names[d.carType] ?? 'Cab'}, ${d.color}${d.year == null ? '' : ', ${d.year}'}', style: T.muted), const Gap(6), CarFacts(d)])),
+            ],
+          ),
+          const Gap(18),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(dayTime(t.fit?.at ?? t.leave), style: T.title), Text('${t.fit?.km ?? t.route?.km ?? 0} km, pickup time may move a little', style: T.muted)])), const Gap(10), Fare(t.fare, usual: t.usual)]),
           if (t.usual != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${d.firstName} is returning empty, so this trip costs ${rupees(t.usual! - t.fare)} less than the usual fare.', style: const TextStyle(color: C.good, fontWeight: FontWeight.w600))),
           const Gap(20),
           RouteLine(pickup.name, drop.name, fromSub: t.fit?.full == false ? '${d.firstName} starts in ${t.from.short}' : null, toSub: t.fit?.full == false && t.to.short != drop.short ? 'Then drives on to ${t.to.short}' : null),
@@ -457,11 +605,15 @@ class TripPage extends StatelessWidget {
           const Gap(18),
           DriverFacts(d),
           const Gap(18),
-          const Good('Licence, RC, permit, insurance and police papers checked'),
+          const Good('Identity, licence, car papers and police check done by our team'),
+          if (d.phone != null) Padding(padding: const EdgeInsets.only(top: 14), child: NumberLine(d)),
           const Gap(22),
-          const Heading('What the fare covers'),
-          const Gap(4),
-          TermsList(t.terms),
+          if (t.days.isNotEmpty) ...[Heading('When ${d.firstName} is free'), const Gap(10), DayStrip(t.days, on: dayKey(t.fit?.at ?? t.leave)), const Gap(22)],
+          const Heading('Your fare'),
+          const Gap(6),
+          TermsList(t.terms, km: t.fit?.km),
+          const Gap(14),
+          PayFacts(t.fit?.at ?? t.leave),
           if (t.reviews.any((r) => r.text.isNotEmpty)) const Padding(padding: EdgeInsets.only(top: 22), child: Heading('What customers say')),
           Reviews(t.reviews),
         ],
@@ -470,61 +622,240 @@ class TripPage extends StatelessWidget {
   );
 }
 
-/* ---------- drivers ---------- */
-class NearPage extends StatefulWidget {
-  const NearPage(this.place, {super.key});
-  final Place? place;
-  @override
-  State<NearPage> createState() => _NearPageState();
-}
-
-class _NearPageState extends State<NearPage> {
-  late Place? _at = widget.place;
+/// How to pay and until when cancelling is free.
+class PayFacts extends StatelessWidget {
+  const PayFacts(this.leave, {super.key});
+  final DateTime leave;
   @override
   Widget build(BuildContext context) {
-    final change = Btn(_at == null ? 'Choose your town' : 'Change', () async {
-      final p = await pickPlace(context, 'Your town');
-      if (p != null) setState(() => _at = p);
-    }, small: true, look: Look.line);
-    if (_at == null) return Screen(title: 'Local drivers', children: [const Empty('Where do you need a driver?', 'Search by village, town or city.', icon: Ph.steering), Center(child: change)]);
-    return Load<List<Driver>>(
-      key: ValueKey(_at!.name),
-      title: 'Local drivers',
-      get: () async => listOf(await context.read.backend.call('drivers.near', {'place': _at!.toJson()}), Driver.of),
-      build: (context, l, again) => Screen(
-        title: 'Local drivers',
-        onRefresh: again,
-        gap: 0,
+    final s = context.app.me?.settings, until = leave.subtract(Duration(hours: s?.freeCancelHours ?? 2)), free = until.isAfter(DateTime.now());
+    Widget half(IconData i, String a, String b) => Expanded(child: Padding(padding: const EdgeInsets.fromLTRB(12, 14, 12, 11), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Icon(i, size: 26), const Gap(8), Text(a, style: const TextStyle(height: 1.25, fontWeight: FontWeight.w700)), Text(b, style: T.muted.copyWith(height: 1.3))])));
+    return DecoratedBox(
+      decoration: BoxDecoration(border: Border.all(color: C.line, width: 1.5), borderRadius: BorderRadius.circular(14)),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            half(Ph.cash, 'Pay ₹0 now', 'Pay the driver after the trip, by UPI or cash'),
+            const VerticalDivider(width: 1, color: C.line),
+            half(Ph.cancelFree, free ? 'Free to cancel' : 'Cancelling has a fee', free ? 'Until ${dayTime(until)}' : (s?.cancelFee ?? 0) == 0 ? 'No fee at the moment' : '${rupees(s!.cancelFee)}, pickup is soon'),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/* ---------- drivers ---------- */
+/// Every working driver: by town or village, by name, car or number plate.
+class DriversPage extends StatefulWidget {
+  const DriversPage(this.place, {super.key, this.type});
+  final Place? place;
+  final String? type;
+  @override
+  State<DriversPage> createState() => _DriversPageState();
+}
+
+class _DriversPageState extends State<DriversPage> {
+  final _text = TextEditingController(), _scroll = ScrollController();
+  late Place? _at = widget.place;
+  late String? _type = widget.type;
+  String? _error;
+  List<Driver> _list = const [];
+  List<({Place place, int count})> _towns = const [];
+  int _total = 0, _page = 0, _turn = 0;
+  bool _busy = true;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(() {
+      if (_scroll.position.extentAfter < 500 && !_busy && _list.length < _total) _get(more: true);
+    });
+    _get();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _text.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _get({bool more = false}) async {
+    final turn = ++_turn, page = more ? _page + 1 : 0;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final r = obj(await context.read.backend.call('drivers.list', {'place': _at?.toJson(), 'carType': _type, 'q': _text.text.trim(), 'page': page}));
+      if (!mounted || turn != _turn) return;
+      final l = listOf(r['list'], Driver.of);
+      setState(() {
+        _list = more ? [..._list, ...l] : l;
+        _total = more ? _total : (r['total'] as num).toInt();
+        _page = page;
+        if (!more && r['towns'] is List && (r['towns'] as List).isNotEmpty) _towns = listOf(r['towns'], (j) => (place: Place.of(j), count: (j['count'] as num).toInt()));
+        _busy = false;
+      });
+    } on ApiError catch (e) {
+      if (!mounted || turn != _turn) return;
+      setState(() {
+        _busy = false;
+        _error = e.message;
+      });
+    }
+  }
+
+  void _set(VoidCallback f) {
+    setState(f);
+    _get();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final asks = context.app.me?.settings.requests ?? true;
+    Widget chip(String t, bool on, VoidCallback go, {IconData? icon, VoidCallback? clear}) => Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Semantics(
+        button: true,
+        selected: on,
+        child: Material(
+          color: on ? C.ink : C.fill,
+          borderRadius: BorderRadius.circular(22),
+          clipBehavior: Clip.antiAlias,
+          child: Row(
+            children: [
+              InkWell(onTap: go, child: Padding(padding: EdgeInsets.fromLTRB(15, 0, clear == null ? 15 : 6, 0), child: SizedBox(height: 44, child: Row(children: [if (icon != null) Padding(padding: const EdgeInsets.only(right: 7), child: Icon(icon, size: 19, color: on ? C.yellow : C.ink)), Padding(padding: const EdgeInsets.only(top: 3), child: Text(t, style: TextStyle(fontSize: 16, height: 1.2, fontWeight: FontWeight.w700, color: on ? C.white : C.ink)))])))),
+              if (clear != null) Semantics(button: true, label: 'Show all towns', excludeSemantics: true, child: InkWell(onTap: clear, child: const SizedBox(width: 40, height: 44, child: Icon(Ph.close, size: 17, color: C.white)))),
+            ],
+          ),
+        ),
+      ),
+    );
+    return Scaffold(
+      appBar: bar('Drivers', sub: _busy && _list.isEmpty ? null : '${plural(_total, 'driver')}${_at == null ? ' on DirektCab' : ' within 60 km of ${_at!.short}'}'),
+      body: Column(
         children: [
-          Row(children: [Expanded(child: Text('Near ${_at!.short}', style: T.head)), change]),
-          const Gap(6),
-          if (l.isEmpty) Empty('No drivers here yet', 'Post your trip. Drivers from nearby towns can send you offers.', icon: Ph.steering, button: 'Get offers', onTap: () => context.open<void>(const PostRequestPage())),
-          for (final (i, d) in l.indexed) ...[
-            if (i > 0) const Divider(),
-            Semantics(button: true, child: InkWell(
-              onTap: () => context.open<void>(DriverPage(d.id)),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                child: Row(
-                  children: [
-                    Face(name: d.name, photo: d.photo, size: 54),
-                    const Gap(14),
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(d.name, style: T.strong), Text('${d.car}, ${d.km == 0 ? 'in ${_at!.short}' : '${d.km} km away'}${d.rating == null ? '' : ', rated ${d.rating}'}', style: T.muted), const Gap(4), dayTag(d.day!)])),
-                    RoundBtn(Ph.phone, 'Call ${d.name}', () => callDriver(context, d)),
-                  ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+            child: Semantics(
+              label: 'Search drivers',
+              child: TextField(
+                controller: _text,
+                autocorrect: false,
+                textInputAction: TextInputAction.search,
+                onChanged: (_) {
+                  _timer?.cancel();
+                  _timer = Timer(const Duration(milliseconds: 350), _get);
+                  setState(() {});
+                },
+                decoration: InputDecoration(hintText: 'Name, car or car number', prefixIcon: const Icon(Ph.search, color: C.ink), suffixIcon: _text.text.isEmpty ? null : IconButton(tooltip: 'Clear', icon: const Icon(Ph.close, size: 20, color: C.ink), onPressed: () => _set(_text.clear))),
+              ),
+            ),
+          ),
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(left: 20, right: 12),
+              children: [
+                chip(_at?.short ?? 'Town or village', _at != null, () async {
+                  final p = await pickPlace(context, 'Town, city or village');
+                  if (p != null) _set(() => _at = p);
+                }, icon: PhF.pin, clear: _at == null ? null : () => _set(() => _at = null)),
+                for (final e in carTypes.entries) chip(e.key == 'suv' ? 'SUV' : e.key == 'tempo' ? 'Tempo' : e.key == 'hatchback' ? 'Small car' : e.value, _type == e.key, () => _set(() => _type = _type == e.key ? null : e.key)),
+              ],
+            ),
+          ),
+          if (_at == null && _text.text.isEmpty && _towns.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: SizedBox(
+                height: 40,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  children: [for (final t in _towns) Padding(padding: const EdgeInsets.only(right: 18), child: Semantics(button: true, child: InkWell(onTap: () => _set(() => _at = t.place), child: Center(child: Text('${t.place.short} (${t.count})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, decoration: TextDecoration.underline))))))],
                 ),
               ),
-            )),
-          ],
+            ),
+          const Gap(8),
+          Expanded(
+            child: _error != null && _list.isEmpty
+                ? Center(child: Empty(_error!, 'Try again in a moment.', icon: Ph.offline, button: 'Try again', onTap: _get))
+                : _busy && _list.isEmpty
+                ? const Skeleton()
+                : _list.isEmpty
+                ? ListView(children: [Empty('No drivers found', _at == null ? 'Try another name or car type.' : 'Look in a larger town nearby${asks ? ', or let drivers send you offers' : ''}.', icon: Ph.steering, button: _at != null ? 'Show all towns' : asks ? 'Get offers' : null, onTap: _at != null ? () => _set(() => _at = null) : () => context.open<void>(const PostRequestPage()))])
+                : AnimatedOpacity(
+                    opacity: _busy && _page == 0 ? .5 : 1,
+                    duration: const Duration(milliseconds: 150),
+                    child: RefreshIndicator(
+                      onRefresh: _get,
+                      color: C.ink,
+                      child: ListView.separated(
+                        controller: _scroll,
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                        itemCount: _list.length + (_list.length < _total ? 1 : 0),
+                        separatorBuilder: (_, _) => const Divider(),
+                        itemBuilder: (_, i) => i == _list.length ? const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator(color: C.ink))) : DriverRow(_list[i], near: _at),
+                      ),
+                    ),
+                  ),
+          ),
         ],
       ),
     );
   }
 }
 
+/// One driver in a list: who, which car, which number plate. Never his papers.
+class DriverRow extends StatelessWidget {
+  const DriverRow(this.d, {super.key, this.near});
+  final Driver d;
+  final Place? near;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    child: InkWell(
+      onTap: () => context.open<void>(DriverPage(d.id)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Face(name: d.name, photo: d.photo, size: 56),
+            const Gap(14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [Flexible(child: Text(d.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: T.strong)), if (d.rating != null) ...[const Gap(8), const Icon(PhF.star, size: 15, color: Color(0xFFE09F00)), const Gap(3), Padding(padding: const EdgeInsets.only(top: 2), child: Text('${d.rating}', style: const TextStyle(fontSize: 15, height: 1.2, fontWeight: FontWeight.w700)))]]),
+                  Row(children: [CarPic(d.carType, width: 46), const Gap(8), Flexible(child: Text('${d.color} ${d.car}, ${plural(d.seats, 'seat')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: T.muted))]),
+                  Text(d.km == null ? (d.home ?? '').split(',').first : d.km == 0 ? 'In ${near?.short ?? 'your town'}' : '${(d.home ?? '').split(',').first}, ${d.km} km away', style: T.muted),
+                  const Gap(6),
+                  Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [Plate(d.plate), if (d.day != null) dayTag(d.day!)]),
+                ],
+              ),
+            ),
+            const Gap(8),
+            RoundBtn(Ph.phone, 'Call ${d.name}', () => callDriver(context, d)),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 Widget dayTag(DayStatus d) => switch (d.status) {
   'booked' || 'busy' => const Tag.bad('Busy today'),
-  'returning' => const Tag.warm('Returning today'),
+  'returning' => const Tag.warm('Has a trip today'),
   'after' => Tag.warm('Free after ${hour(d.after ?? 0)}'),
   _ => const Tag.good('Free today'),
 };
@@ -548,20 +879,21 @@ class DriverPage extends StatelessWidget {
         }),
       ],
       footer: [
-        if (d.id != context.app.me?.driver?.card.id) Row(children: [Expanded(child: Btn('Call free', () => callDriver(context, d), icon: Ph.phone)), const Gap(10), Expanded(child: Btn('Get offers', () => context.open<void>(const PostRequestPage()), look: Look.line))]),
+        if (d.id != context.app.me?.driver?.card.id) Row(children: [Expanded(child: Btn('Call free', () => callDriver(context, d), icon: Ph.phone)), if (context.app.me?.settings.requests ?? true) ...[const Gap(10), Expanded(child: Btn('Get offers', () => context.open<void>(const PostRequestPage()), look: Look.line))]]),
       ],
       children: [
         DriverHead(d),
         if (d.photos.isNotEmpty) CarPhotos(d),
         DriverFacts(d),
-        Good('Papers checked by our team${d.verifiedAt == null ? '' : ' on ${dayName(dayKey(d.verifiedAt))}'}'),
+        if (d.phone != null) NumberLine(d),
+        Good('Identity and car papers checked by our team${d.verifiedAt == null ? '' : ' on ${dayName(dayKey(d.verifiedAt))}'}'),
         if (d.about.isNotEmpty) Text(d.about),
-        const Heading('Next two weeks'),
-        CalendarGrid(d.days),
+        if (d.days.isNotEmpty) const Heading('Next two weeks'),
+        if (d.days.isNotEmpty) CalendarGrid(d.days),
         const Heading('Upcoming return trips'),
         if (d.tripsOpen.isEmpty) const Text('No open trips right now.', style: T.muted),
         for (final t in d.tripsOpen)
-          Box(onTap: () => context.open<void>(TripPage(id: t.id, pickup: t.from, drop: t.to, people: 1)), child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${t.from.short} to ${t.to.short}', style: T.strong), Text(dayTime(t.leave), style: T.muted)])), Fare(t.price, usual: t.usual)])),
+          Box(onTap: () => context.open<void>(TripPage(id: t.id, pickup: t.from, drop: t.to, people: 1)), child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${way(t.from, t.to)}', style: T.strong), Text(dayTime(t.leave), style: T.muted)])), Fare(t.price, usual: t.usual)])),
         if (d.reviews.any((r) => r.text.isNotEmpty)) const Heading('What customers say'),
         Reviews(d.reviews),
       ],
@@ -570,6 +902,51 @@ class DriverPage extends StatelessWidget {
 }
 
 String driverLink(BuildContext c, String slug) => '${(c.read.server['shareUrl'] as String? ?? '').replaceFirst(RegExp(r'/t/$'), '')}/driver/$slug';
+
+/// The next days in one line, with the day of this trip marked.
+class DayStrip extends StatelessWidget {
+  const DayStrip(this.days, {super.key, this.on});
+  final List<DayStatus> days;
+  final String? on;
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 66,
+    child: ListView(
+      scrollDirection: Axis.horizontal,
+      clipBehavior: Clip.none,
+      children: [
+        for (final d in days)
+          Builder(
+            builder: (_) {
+              final (label, bg, ink) = dayLook(d);
+              final here = d.date == on;
+              return Container(
+                width: 74,
+                margin: const EdgeInsets.only(right: 7),
+                padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
+                decoration: BoxDecoration(color: here ? C.yellow : bg, borderRadius: BorderRadius.circular(10)),
+                child: Column(children: [Text(dayName(d.date).replaceFirst(RegExp(r'^\w+, '), '').replaceFirst('Tomorrow', 'Tmrw'), maxLines: 1, style: TextStyle(fontSize: 15, height: 1.2, fontWeight: FontWeight.w700, color: here ? C.ink : ink)), const Gap(3), Text(here ? 'Your trip' : label, maxLines: 1, style: TextStyle(fontSize: 13, height: 1.2, color: here ? C.ink : ink))]),
+              );
+            },
+          ),
+      ],
+    ),
+  );
+}
+
+(String, Color, Color) dayLook(DayStatus d) => switch (d.status) { 'booked' => ('Booked', C.ink, C.white), 'busy' => ('Busy', C.press, C.muted), 'returning' => ('Has trip', C.warm, C.ink), 'after' => ('${hour(d.after ?? 0)}+', C.warm, C.ink), _ => ('Free', C.goodSoft, C.good) };
+
+/// The number the admin allows customers to see: the driver's own, or our team's.
+class NumberLine extends StatelessWidget {
+  const NumberLine(this.d, {super.key});
+  final Driver d;
+  @override
+  Widget build(BuildContext context) => Box(
+    pad: 14,
+    onTap: () => callPhone(context, d.phone!),
+    child: Row(children: [Icon(d.team ? Ph.support : Ph.phone, size: 25), const Gap(14), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(d.team ? 'Call the DirektCab team' : 'Call ${d.firstName}', style: T.strong), Text(d.team ? '${d.phone}. We connect you with ${d.firstName}.' : '+91 ${d.phone}', style: T.muted)])), const Icon(Ph.next, size: 18, color: C.muted)]),
+  );
+}
 
 class CalendarGrid extends StatelessWidget {
   const CalendarGrid(this.days, {super.key, this.onTap});
@@ -586,7 +963,7 @@ class CalendarGrid extends StatelessWidget {
           for (final d in days)
             Builder(
               builder: (_) {
-                final (label, bg, ink) = switch (d.status) { 'booked' => ('Booked', C.ink, C.white), 'busy' => ('Busy', C.press, C.muted), 'returning' => ('Return', C.yellow, C.ink), 'after' => ('${hour(d.after ?? 0)}+', C.warm, C.ink), _ => ('Free', C.goodSoft, C.good) };
+                final (label, bg, ink) = dayLook(d);
                 return Semantics(
                   button: onTap != null,
                   child: Material(
@@ -648,7 +1025,7 @@ class BookingRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${(b['from'] as String).split(',').first} to ${(b['to'] as String).split(',').first}', style: T.strong), Text('${dayTime(DateTime.fromMillisecondsSinceEpoch((b['leave'] as num).toInt()))}, ${b['driver']}', style: T.muted), const Gap(7), Row(children: [Tag.status(b['status'] as String), if (b['status'] == 'done' && b['rated'] == false) const Padding(padding: EdgeInsets.only(left: 10, top: 3), child: Text('Rate this trip', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, decoration: TextDecoration.underline)))])])),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${wayText(b['from'] as String, b['to'] as String)}', style: T.strong), Text('${dayTime(DateTime.fromMillisecondsSinceEpoch((b['leave'] as num).toInt()))}, ${b['driver']}', style: T.muted), const Gap(7), Row(children: [Tag.status(b['status'] as String), if (b['status'] == 'done' && b['rated'] == false) const Padding(padding: EdgeInsets.only(left: 10, top: 3), child: Text('Rate this trip', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, decoration: TextDecoration.underline)))])])),
             const Gap(10),
             Text(rupees((b['price'] as num).toInt()), style: T.price.copyWith(fontSize: 20)),
           ],
@@ -671,7 +1048,7 @@ class SavedPage extends StatelessWidget {
         if (l.isEmpty) const Empty('No saved drivers', 'Save the drivers your family trusts. You see their next trips here.', icon: Ph.heart),
         for (final d in l) ...[
           DriverHead(d, onTap: () => context.open<void>(DriverPage(d.id))),
-          for (final t in d.tripsOpen.take(3)) Box(onTap: () => context.open<void>(TripPage(id: t.id, pickup: t.from, drop: t.to, people: 1)), child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${t.from.short} to ${t.to.short}', style: T.strong), Text(dayTime(t.leave), style: T.muted)])), Text(rupees(t.price), style: T.strong)])),
+          for (final t in d.tripsOpen.take(3)) Box(onTap: () => context.open<void>(TripPage(id: t.id, pickup: t.from, drop: t.to, people: 1)), child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${way(t.from, t.to)}', style: T.strong), Text(dayTime(t.leave), style: T.muted)])), Text(rupees(t.price), style: T.strong)])),
           const Divider(),
         ],
       ],

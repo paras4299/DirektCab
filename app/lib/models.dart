@@ -23,11 +23,26 @@ class RoadRoute {
       ],
       km = (j['km'] as num? ?? 0).round(),
       minutes = (j['min'] as num? ?? 0).round(),
-      estimate = j['src'] == 'estimate';
+      estimate = j['src'] == 'estimate',
+      local = j['src'] == 'local';
   final List<({double lat, double lng})> points;
   final int km, minutes;
   final bool estimate;
+
+  /// The cab stays around the town for some hours. There is no road to draw.
+  final bool local;
 }
+
+/// 'Rajkot to Surat', or 'Rajkot, 8 h local ride' when the cab stays in town.
+String wayText(String from, String to) {
+  final a = from.split(',').first, b = to.split(',').first;
+  return RegExp(r'^\d+ h local ride').hasMatch(b) ? '$a, $b' : '$a to $b';
+}
+
+String way(Place a, Place b) => wayText(a.name, b.name);
+
+/// Hours a cab stays, and the kilometres that go with it.
+const packs = {2: 20, 4: 40, 6: 60, 8: 80, 10: 100, 12: 120};
 
 /// What a fare covers, agreed by both sides before booking.
 class Terms {
@@ -63,6 +78,7 @@ class Driver {
       ac = j['ac'] == true,
       photo = j['photo'] as String?,
       phone = j['phone'] as String?,
+      team = j['team'] == true,
       upi = j['upi'] as String?,
       trips = (j['trips'] as num? ?? 0).toInt(),
       completed = (j['completed'] as num?)?.toInt(),
@@ -100,6 +116,9 @@ class Driver {
   final int? completed;
   final double? rating;
   final bool ac;
+
+  /// The number belongs to the DirektCab team, who then call the driver.
+  final bool team;
   final String? photo, phone, upi;
   String get firstName => name.split(' ').first;
 }
@@ -133,6 +152,7 @@ class Trip {
       regular = (j['regular'] as num?)?.toInt(),
       terms = Terms.of(obj(j['terms'])),
       when = _time(j['when']),
+      days = listOf(j['days'], DayStatus.of),
       reviews = reviewsOf(j['reviews']);
   final String id, status;
   final Place from, to;
@@ -147,6 +167,9 @@ class Trip {
   final int? regular;
   final Terms terms;
   final DateTime? when;
+
+  /// The driver's next days. Empty when the admin does not show calendars.
+  final List<DayStatus> days;
   int get fare => fit?.fare ?? price;
   /// The driver's usual price for the same part of the road.
   int? get usual => regular == null || regular! <= price ? null : (regular! * fare / price / 10).round() * 10;
@@ -186,6 +209,9 @@ class Booking {
       reason = j['reason'] as String?,
       fee = (j['fee'] as num? ?? 0).toInt(),
       paid = j['paid'] as String?,
+      readyAt = _time(j['readyAt']),
+      readyLate = j['readyLate'] != null,
+      spot = CarPosition.of(j['spot']),
       rating = (j['rating'] as num?)?.toInt(),
       driver = Driver.of(obj(j['driver'])),
       customerName = obj(j['customer'])['name'] as String? ?? 'Customer',
@@ -202,6 +228,11 @@ class Booking {
   int? leftKm;
   final DateTime leave;
   DateTime? eta;
+  final DateTime? readyAt;
+  final bool readyLate;
+
+  /// Where the customer is standing, shown to the driver before pickup.
+  CarPosition? spot;
   CarPosition? position;
   bool offRoute;
   final String? code, share, cancelledBy, reason, paid, customerPhone;
@@ -237,6 +268,7 @@ class CabRequest {
       budget = (j['budget'] as num?)?.toInt(),
       note = j['note'] as String? ?? '',
       km = (j['km'] as num? ?? 0).toInt(),
+      hours = (j['hours'] as num?)?.toInt(),
       status = j['status'] as String,
       customer = j['customer'] as String? ?? '',
       mine = j['mine'] == true,
@@ -253,7 +285,7 @@ class CabRequest {
   final bool flexible, mine, onWay;
   final int people, cars, days, km, offerCount;
   final String? carType;
-  final int? budget, myPrice, away, best;
+  final int? budget, myPrice, away, best, hours;
   final List<Offer> offers;
   final RoadRoute? route;
 }
@@ -267,13 +299,15 @@ class DriverAccount {
       upi = j['upi'] as String? ?? '',
       seats = (j['seats'] as num? ?? 4).toInt(),
       ac = j['ac'] != false,
-      showPhone = j['showPhone'] == true,
+      planPrice = (j['planPrice'] as num?)?.toInt(),
+      aadhaarChecked = j['aadhaarChecked'] == true,
+      numberShown = j['numberShown'] as String? ?? 'booked',
       photo = j['photo'] as String?,
       status = j['status'] as String? ?? 'draft',
       reason = j['reason'] as String?,
       planOn = j['planOn'] == true,
       planUntil = _time(j['planUntil']),
-      docs = obj(j['docs']).keys.toSet(),
+      docs = obj(j['docs']).map((k, v) => MapEntry(k, (file: obj(v)['file'] as String, at: _time(obj(v)['at'])))),
       card = Driver.of(j),
       homePlace = j['homePlace'] == null ? null : Place.of(obj(j['homePlace'])),
       insuranceUntil = j['insuranceUntil'] as String?,
@@ -281,10 +315,12 @@ class DriverAccount {
       paying = j['paying'] == null ? null : (ref: obj(j['paying'])['ref'] as String? ?? '', at: _time(obj(j['paying'])['at']));
   final String name, car, color, plate, upi, status;
   final int seats;
-  final bool ac, showPhone, planOn;
+  final bool ac, planOn, aadhaarChecked;
+  final int? planPrice;
+  final String numberShown;
   final String? photo, reason;
   final DateTime? planUntil;
-  final Set<String> docs;
+  final Map<String, ({String file, DateTime? at})> docs;
   final Driver card;
   final Place? homePlace;
   final String? insuranceUntil, permitUntil;
@@ -301,10 +337,13 @@ class Settings {
       cancelFee = (j['cancelFee'] as num? ?? 0).toInt(),
       businessUpi = j['businessUpi'] as String? ?? '',
       supportPhone = j['supportPhone'] as String? ?? '',
+      calls = j['calls'] != false,
+      requests = j['requests'] != false,
+      announcement = j['announcement'] as String? ?? '',
       onlinePay = j['onlinePay'] == true;
   final int planPrice, planDays, trialDays, freeCancelHours, cancelFee;
-  final String businessUpi, supportPhone;
-  final bool onlinePay;
+  final String businessUpi, supportPhone, announcement;
+  final bool onlinePay, calls, requests;
 }
 
 class Me {

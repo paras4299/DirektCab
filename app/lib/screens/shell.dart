@@ -26,13 +26,10 @@ class _TabShellState extends State<TabShell> {
     valueListenable: widget.tab,
     builder: (context, i, _) {
       _seen.add(i);
-      return PopScope(
-        canPop: i == 0,
-        onPopInvokedWithResult: (did, _) {
-          if (!did) widget.tab.value = 0;
-        },
+      return AskClose(
+        onBack: i == 0 ? null : () => widget.tab.value = 0,
         child: Scaffold(
-          body: IndexedStack(index: i, children: [for (final (n, t) in widget.items.indexed) _seen.contains(n) ? t.page : const SizedBox()]),
+          body: IndexedStack(index: i, children: [for (final (n, t) in widget.items.indexed) _seen.contains(n) ? _Fade(on: n == i, child: t.page) : const SizedBox()]),
           bottomNavigationBar: DecoratedBox(
             decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.line))),
             child: NavigationBar(
@@ -53,4 +50,13 @@ class _TabShellState extends State<TabShell> {
       );
     },
   );
+}
+
+/// A tab comes in softly instead of jumping.
+class _Fade extends StatelessWidget {
+  const _Fade({required this.on, required this.child});
+  final bool on;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => AnimatedOpacity(opacity: on ? 1 : 0, duration: MediaQuery.disableAnimationsOf(context) || !on ? Duration.zero : const Duration(milliseconds: 180), curve: Curves.easeOut, child: child);
 }

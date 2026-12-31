@@ -94,6 +94,20 @@ abstract final class Ph {
   static const roundTrip = IconData(0xe0a0, fontFamily: 'Phosphor');
   static const scales = IconData(0xe750, fontFamily: 'Phosphor');
   static const bolt = IconData(0xe2de, fontFamily: 'Phosphor');
+  static const satellite = IconData(0xe28a, fontFamily: 'Phosphor');
+  static const filter = IconData(0xe434, fontFamily: 'Phosphor');
+  static const arrive = IconData(0xe184, fontFamily: 'Phosphor');
+  static const again = IconData(0xe038, fontFamily: 'Phosphor');
+  static const list = IconData(0xebe0, fontFamily: 'Phosphor');
+  static const full = IconData(0xe0a2, fontFamily: 'Phosphor');
+  static const plane = IconData(0xe5d6, fontFamily: 'Phosphor');
+  static const timer = IconData(0xe492, fontFamily: 'Phosphor');
+  static const gauge = IconData(0xe628, fontFamily: 'Phosphor');
+  static const parking = IconData(0xec08, fontFamily: 'Phosphor');
+  static const driverHat = IconData(0xe3a8, fontFamily: 'Phosphor');
+  static const cancelFree = IconData(0xe19e, fontFamily: 'Phosphor');
+  static const cash = IconData(0xea8c, fontFamily: 'Phosphor');
+  static const checked = IconData(0xe606, fontFamily: 'Phosphor');
 }
 
 abstract final class PhF {
@@ -123,4 +137,18 @@ abstract final class PhF {
   static const group = IconData(0xe68e, fontFamily: 'PhosphorFill');
   static const steering = IconData(0xe9ac, fontFamily: 'PhosphorFill');
   static const roundTrip = IconData(0xe0a0, fontFamily: 'PhosphorFill');
+  static const shield = IconData(0xe40c, fontFamily: 'PhosphorFill');
+  static const calendar = IconData(0xe10a, fontFamily: 'PhosphorFill');
+  static const qr = IconData(0xe3e6, fontFamily: 'PhosphorFill');
+  static const wallet = IconData(0xe68a, fontFamily: 'PhosphorFill');
+  static const arrive = IconData(0xe184, fontFamily: 'PhosphorFill');
+  static const route = IconData(0xe39c, fontFamily: 'PhosphorFill');
+  static const plane = IconData(0xe5d6, fontFamily: 'PhosphorFill');
+  static const timer = IconData(0xe492, fontFamily: 'PhosphorFill');
+  static const clock = IconData(0xe19a, fontFamily: 'PhosphorFill');
+  static const cash = IconData(0xea8c, fontFamily: 'PhosphorFill');
+  static const checked = IconData(0xe606, fontFamily: 'PhosphorFill');
+  static const bell = IconData(0xe0ce, fontFamily: 'PhosphorFill');
+  static const people = IconData(0xe4d6, fontFamily: 'PhosphorFill');
+  static const gauge = IconData(0xe628, fontFamily: 'PhosphorFill');
 }

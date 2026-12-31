@@ -42,6 +42,7 @@ final appTheme = () {
     fontFamily: 'Overpass',
     colorScheme: scheme,
     scaffoldBackgroundColor: C.white,
+    pageTransitionsTheme: const PageTransitionsTheme(builders: {TargetPlatform.android: FadeForwardsPageTransitionsBuilder(backgroundColor: C.white), TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(backgroundColor: C.white), TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(backgroundColor: C.white)}),
     splashFactory: InkRipple.splashFactory,
     splashColor: const Color(0x14000000),
     highlightColor: const Color(0x0A000000),

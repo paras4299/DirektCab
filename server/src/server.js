@@ -41,7 +41,8 @@ setInterval(() => { for (const ws of wss.clients) { if (!ws.alive) { ws.terminat
 /* ---------- http ---------- */
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.ttf': 'font/ttf', '.otf': 'font/otf' };
 const tile = env.TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', tileCredit = env.TILE_CREDIT || '© OpenStreetMap contributors', tileHost = new URL(tile.replace(/[{}]/g, '')).host.replace(/^s\./, '*.');
-const SEC = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Content-Security-Policy': `default-src 'self'; img-src 'self' data: blob: https://${tileHost}${DEV ? ' http://localhost:*' : ''}; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: ws: wss: https://${tileHost}${DEV ? ' http://localhost:*' : ''}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, ...(DEV ? {} : { 'Strict-Transport-Security': 'max-age=31536000' }) };
+const sat = env.SAT_URL || 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg', satCredit = env.SAT_CREDIT || 'EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)', satZoom = Number(env.SAT_ZOOM) || (env.SAT_URL ? 20 : 14), satHost = new URL(sat.replace(/[{}]/g, '')).host.replace(/^s\./, '*.');
+const SEC = { 'Permissions-Policy': 'geolocation=(self), microphone=(self), camera=(self), payment=(), usb=()', 'Cross-Origin-Opener-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Content-Security-Policy': `default-src 'self'; img-src 'self' data: blob: https://${tileHost} https://${satHost}${DEV ? ' http://localhost:*' : ''}; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: ws: wss: https://${tileHost} https://${satHost}${DEV ? ' http://localhost:*' : ''}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, ...(DEV ? {} : { 'Strict-Transport-Security': 'max-age=31536000' }) };
 const send = (res, s, body, h = {}) => { res.writeHead(s, { ...SEC, 'Cache-Control': 'no-store', 'Content-Type': 'application/json', ...h }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
 const ipOf = q => (env.TRUST_PROXY === '1' && String(q.headers['x-forwarded-for'] || '').split(',').at(-1).trim()) || q.socket.remoteAddress;
 const bearer = q => /^Bearer ([\w-]+)$/.exec(q.headers.authorization || '')?.[1];
@@ -49,10 +50,11 @@ const read = (q, max) => new Promise((ok, no) => { const b = []; let n = 0; q.on
 const kindOf = b => b.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'image/jpeg' : b.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'image/png' : b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP' ? 'image/webp' : b.subarray(0, 5).toString() === '%PDF-' ? 'application/pdf' : null;
 const HTML = { 'Content-Type': TYPES['.html'] };
 
+const still = new Map(); // files of the website, kept in memory
 async function handle(q, res) {
   const url = new URL(q.url, 'http://x'), p = url.pathname;
   if (p === '/healthz') { await db.q('select 1'); return send(res, 200, { ok: true }); }
-  if (p === '/config') return send(res, 200, { tile, tileCredit, typeahead: maps.provider === 'ola', dev: DEV, minBuild: Number(env.MIN_APP_BUILD) || 0, shareUrl: (env.PUBLIC_URL || '') + '/t/' });
+  if (p === '/config') return send(res, 200, { tile, tileCredit, typeahead: maps.provider === 'ola', dev: DEV, minBuild: Number(env.MIN_APP_BUILD) || 0, sat, satCredit, satZoom, shareUrl: (env.PUBLIC_URL || '') + '/t/' });
   if (q.method === 'POST') {
     if (p === '/hooks/razorpay') { const r = payments.webhook(await read(q, 262144), q.headers['x-razorpay-signature']); if (!r.valid) return send(res, 400, { error: 'Bad signature.' }); if (r.paid) await actions.onlinePaid(r.paid); return send(res, 200, { ok: true }); }
     const token = bearer(q), user = await session(token), ctx = { user, session: user?.sid, ip: ipOf(q) };
@@ -66,6 +68,7 @@ async function handle(q, res) {
   }
   if (q.method !== 'GET' && q.method !== 'HEAD') return send(res, 405, { error: 'Not allowed.' });
   if (p.startsWith('/file/')) {
+    if (url.searchParams.has('s')) { const fid = p.slice(6); if (!await actions.fileSigned(fid, url.searchParams.get('e'), url.searchParams.get('s'))) return send(res, 403, 'This link has ended. Open the document again.', { 'Content-Type': 'text/plain' }); const f = await db.one('select type, bytes from files where id=$1', [fid]); return f ? send(res, 200, f.bytes, { 'Content-Type': f.type, 'Content-Disposition': `inline; filename="document.${f.type.split('/')[1]}"`, 'Content-Security-Policy': f.type === 'application/pdf' ? "frame-ancestors 'none'" : "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'", 'Cache-Control': 'private, max-age=600' }) : send(res, 404, 'Not found', { 'Content-Type': 'text/plain' }); }
     const user = await session(bearer(q)), f = user && await db.one('select id, owner, type, bytes from files where id=$1', [p.slice(6)]); if (!f || user.blocked || !await actions.canSeeFile(f, user)) return send(res, 404, { error: 'Not found.' });
     return send(res, 200, f.bytes, { 'Content-Type': f.type, 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=3600' });
   }
@@ -80,7 +83,9 @@ async function handle(q, res) {
   const pub = path.join(root, 'public'), f = path.normalize(path.join(pub, decodeURIComponent(p)));
   if (!f.startsWith(pub + path.sep) || !fs.existsSync(f)) return send(res, 404, 'Not found', { 'Content-Type': 'text/plain' });
   const file = fs.statSync(f).isDirectory() ? path.join(f, 'index.html') : f; if (!fs.existsSync(file)) return send(res, 404, 'Not found', { 'Content-Type': 'text/plain' });
-  send(res, 200, fs.readFileSync(file), { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': file.includes('vendor') ? 'public, max-age=604800' : 'no-cache' });
+  const st = fs.statSync(file), tag = `"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"`, h = { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', ETag: tag, 'Cache-Control': /vendor|canvaskit|\/fonts\//.test(file) ? 'public, max-age=604800' : 'no-cache' };
+  if (String(q.headers['if-none-match'] || '').includes(tag.slice(1, -1))) { res.writeHead(304, { ...SEC, ...h }); return res.end(); }
+  let b = still.get(file); if (b?.tag !== tag) still.set(file, b = { tag, body: fs.readFileSync(file) }); send(res, 200, b.body, h);
 }
 const server = http.createServer((q, res) => handle(q, res).catch(e => { if (!(e instanceof AppError) && !(e instanceof URIError)) console.error(new Date().toISOString(), q.method, q.url.split('?')[0], e); if (!res.headersSent) send(res, e.status || (e instanceof URIError ? 400 : 500), { error: e instanceof AppError ? e.message : 'Something went wrong. Please try again.' }); }));
 server.on('upgrade', (q, socket, head) => { if (new URL(q.url, 'http://x').pathname !== '/ws') return socket.destroy(); wss.handleUpgrade(q, socket, head, ws => wss.emit('connection', ws)); });

@@ -14,7 +14,7 @@ import 'requests.dart';
 import 'shell.dart';
 
 const driverStatus = {'draft': 'Not sent yet', 'pending': 'Being checked', 'approved': 'Approved', 'rejected': 'Needs changes'};
-const docNames = {'licence': 'Driving licence', 'rc': 'Registration certificate (RC)', 'permit': 'Commercial permit', 'insurance': 'Car insurance', 'police': 'Police verification'};
+const docNames = {'licence': 'Driving licence', 'rc': 'Registration certificate (RC)', 'permit': 'Commercial permit', 'insurance': 'Car insurance', 'police': 'Police verification', 'aadhaar': 'Aadhaar card, first 8 digits hidden'};
 
 class DriverShell extends StatelessWidget {
   const DriverShell({super.key});
@@ -22,7 +22,7 @@ class DriverShell extends StatelessWidget {
   static final waiting = ValueNotifier<int>(0);
   @override
   Widget build(BuildContext context) {
-    if (context.app.me?.driver == null) return const RegisterPage(first: true);
+    if (context.app.me?.driver == null) return AskClose(onBack: () => context.read.setRole(Role.customer), child: const RegisterPage(first: true));
     return ValueListenableBuilder(
       valueListenable: waiting,
       builder: (_, n, _) => TabShell(
@@ -54,9 +54,10 @@ class DriverHomePage extends StatelessWidget {
           ? ('Start your monthly plan', 'Your plan is off, so customers cannot see your trips.', const PlanPage() as Widget)
           : null;
       return Screen(
-        head: _DriverSign(me, d.demand),
+        head: _DriverTop(me),
         onRefresh: again,
         children: [
+          if ((context.app.me?.settings.announcement ?? '').isNotEmpty) News(context.app.me!.settings.announcement),
           if (warn != null)
             Box(
               color: C.yellow,
@@ -64,6 +65,7 @@ class DriverHomePage extends StatelessWidget {
               child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(warn.$1, style: T.title), Text(warn.$2, style: T.small)])), const Icon(Ph.next)]),
             ),
           for (final b in d.active) ActiveCard(b),
+          if (d.demand.isNotEmpty) _Demand(d.demand),
           if (d.requests.isNotEmpty) Heading('${plural(d.requests.length, 'customer')} want${d.requests.length == 1 ? 's' : ''} your trip'),
           for (final b in d.requests) _Request(b, again),
           if (warn == null) Heading(d.open.isEmpty ? 'Customer requests' : 'Customers asking for offers', action: 'See all', onTap: () => context.open<void>(const OpenRequestsPage())),
@@ -74,7 +76,7 @@ class DriverHomePage extends StatelessWidget {
           for (final t in d.trips)
             Row(
               children: [
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${t.from.short} to ${t.to.short}', style: T.strong), Text('${dayTime(t.leave)}, ${rupees(t.price)}', style: T.muted)])),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${way(t.from, t.to)}', style: T.strong), Text('${dayTime(t.leave)}, ${rupees(t.price)}', style: T.muted)])),
                 const Gap(10),
                 if (t.status == 'open')
                   Btn('Remove', () async {
@@ -93,52 +95,80 @@ class DriverHomePage extends StatelessWidget {
   );
 }
 
-/// The same highway sign that customers see, from the driver's side: which roads have people waiting.
-class _DriverSign extends StatelessWidget {
-  const _DriverSign(this.me, this.demand);
+class _DriverTop extends StatelessWidget {
+  const _DriverTop(this.me);
   final DriverAccount me;
-  final List<Json> demand;
-
   @override
-  Widget build(BuildContext context) {
-    Place? town(String n) => context.read.cities.where((c) => c.name == n).firstOrNull;
-    void post([Json? x]) {
-      if (x != null) context.read.setSearch(from: town(x['from'] as String), to: town(x['to'] as String));
-      DriverShell.tab.value = 1;
-    }
-
-    const soft = TextStyle(color: Color(0xFFDCEFE4), fontSize: 15, height: 1.35);
-    return SignHead(
+  Widget build(BuildContext context) => HomeTop(
+    title: 'Hello, ${me.name.split(' ').first}',
+    sub: me.planOn ? 'Plan on until ${dayName(dayKey(me.planUntil))}' : 'Your plan is off',
+    onSub: () => context.open<void>(const PlanPage()),
+    child: TopCard(
       children: [
+        Btn('Post a return trip', () => DriverShell.tab.value = 1, icon: Ph.plus),
+        const Gap(12),
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: Padding(padding: const EdgeInsets.only(left: 4, top: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Hello, ${me.name.split(' ').first}', maxLines: 1, overflow: TextOverflow.ellipsis, style: T.head.copyWith(color: C.white)), Text(me.planOn ? 'Plan on until ${dayName(dayKey(me.planUntil))}' : 'Plan is off', style: soft)]))),
-            const SignBell(),
-          ],
-        ),
-        if (demand.isNotEmpty) ...[
-          const Gap(14),
-          SignFrame([
-            for (final x in demand.take(3))
-              Semantics(
-                button: true,
-                child: InkWell(
-                  onTap: () => post(x),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 12, 12, 9),
-                    child: Row(
-                      children: [
-                        Expanded(child: Text('${x['from']} to ${x['to']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.white, fontSize: 20, height: 1.2, fontWeight: FontWeight.w700))),
-                        const Gap(10),
-                        Text('${x['people']} looking', style: const TextStyle(color: C.white, fontSize: 16, fontWeight: FontWeight.w600)),
-                      ],
-                    ),
+            for (final (icon, label, page) in <(IconData, String, Widget)>[(PhF.megaphone, 'Requests', const OpenRequestsPage()), (PhF.calendar, 'My days', const CalendarPage()), (PhF.qr, 'My QR page', const MyPage()), (PhF.wallet, 'My plan', const PlanPage())])
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => context.open<void>(page),
+                    child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Column(children: [Container(width: 52, height: 52, decoration: BoxDecoration(color: C.fill, borderRadius: BorderRadius.circular(16)), child: Icon(icon, size: 26)), const Gap(7), Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, height: 1.2, fontWeight: FontWeight.w600))])),
                   ),
                 ),
               ),
-          ]),
-        ],
-        if (me.approved && me.planOn) ...[const Gap(14), Btn('Post a return trip', post, look: Look.go)],
+          ],
+        ),
+      ],
+    ),
+  );
+}
+
+/// Roads with people waiting, on the same green sign that customers see.
+class _Demand extends StatelessWidget {
+  const _Demand(this.l);
+  final List<Json> l;
+  @override
+  Widget build(BuildContext context) {
+    Place? town(String n) => context.read.cities.where((c) => c.name == n).firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Heading('People are looking for cabs'),
+        const Text('Tap a road to post your trip there.', style: T.muted),
+        const Gap(12),
+        DecoratedBox(
+          decoration: BoxDecoration(color: C.sign, borderRadius: BorderRadius.circular(20)),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: SignFrame([
+              for (final x in l.take(4))
+                Semantics(
+                  button: true,
+                  child: InkWell(
+                    onTap: () {
+                      context.read.setSearch(from: town(x['from'] as String), to: town(x['to'] as String));
+                      DriverShell.tab.value = 1;
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 13, 12, 10),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text('${x['from']} to ${x['to']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.white, fontSize: 19, height: 1.2, fontWeight: FontWeight.w700))),
+                          const Gap(10),
+                          Text('${x['people']} people', style: const TextStyle(color: C.white, fontSize: 16, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
+          ),
+        ),
       ],
     );
   }
@@ -156,7 +186,7 @@ class _Request extends StatelessWidget {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${b.customerName}, ${plural(b.people, 'passenger')}', style: T.strong), Text('${b.pickup.short} to ${b.drop.short}\n${dayTime(b.leave)}', style: T.muted)])),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${b.customerName}, ${plural(b.people, 'passenger')}', style: T.strong), Text('${way(b.pickup, b.drop)}\n${dayTime(b.leave)}', style: T.muted)])),
             const SizedBox(width: 10),
             Column(crossAxisAlignment: CrossAxisAlignment.end, children: [Text(rupees(b.offer), style: T.price.copyWith(fontSize: 21)), if (b.offer < b.listed) Text('you asked ${rupees(b.listed)}', style: T.muted)]),
           ],
@@ -170,6 +200,8 @@ class _Request extends StatelessWidget {
               child: b.status == 'requested'
                   ? Btn('Accept', () async {
                       final nav = Navigator.of(context);
+                      await askPlace(context, driver: true);
+                      if (!context.mounted) return;
                       if (await context.act('booking.accept', {'id': b.id}, 'The ride is booked.')) await nav.push<void>(MaterialPageRoute(builder: (_) => BookingPage(b.id)));
                       await again();
                     }, small: true)
@@ -295,7 +327,7 @@ class _RegisterPageState extends State<RegisterPage> {
   late Place? _home = _d?.homePlace;
   late String? _insurance = _d?.insuranceUntil, _permit = _d?.permitUntil;
   late int _seats = _d?.seats ?? 4;
-  late bool _ac = _d?.ac ?? true, _call = _d?.showPhone ?? true;
+  late bool _ac = _d?.ac ?? true;
   String? _busy;
 
   static String? _need(String v) => v.length < 2 ? 'Fill this in.' : null;
@@ -305,7 +337,7 @@ class _RegisterPageState extends State<RegisterPage> {
     if (_home == null) return context.read.say('Choose your town, so nearby customers find you.', error: true);
     final app = context.read, nav = Navigator.of(context), first = widget.first;
     final ok = await context.attempt(() async {
-      await app.backend.call('driver.save', {'name': _name.text, 'car': _car.text, 'color': _color.text, 'plate': _plate.text, 'seats': _seats, 'upi': _upi.text, 'ac': _ac, 'showPhone': _call, 'carType': _type, 'luggage': _bags, 'year': int.tryParse(_year.text), 'perKm': int.tryParse(_perKm.text), 'about': _about.text, 'home': _home?.toJson(), 'insuranceUntil': _insurance, 'permitUntil': _permit});
+      await app.backend.call('driver.save', {'name': _name.text, 'car': _car.text, 'color': _color.text, 'plate': _plate.text, 'seats': _seats, 'upi': _upi.text, 'ac': _ac, 'carType': _type, 'luggage': _bags, 'year': int.tryParse(_year.text), 'perKm': int.tryParse(_perKm.text), 'about': _about.text, 'home': _home?.toJson(), 'insuranceUntil': _insurance, 'permitUntil': _permit});
       await app.refreshMe();
       app.say(first ? 'Saved. Now add your documents.' : 'Saved.');
     });
@@ -332,12 +364,31 @@ class _RegisterPageState extends State<RegisterPage> {
     if (mounted) setState(() => _busy = null);
   }
 
+  /// What is uploaded can be looked at again and changed.
+  void _open(String kind, String name, String? file, DateTime? at) {
+    if (file == null) return _choose(kind, name);
+    sheet<void>(context, name, (ctx) => [
+      InkWell(onTap: () => ctx.open<void>(PhotoPage(file, name)), child: ClipRRect(borderRadius: BorderRadius.circular(14), child: ColoredBox(color: C.fill, child: ServerImage(file, label: name, width: double.infinity, height: 260, fit: BoxFit.contain)))),
+      if (at != null) Text('Added ${longDay(dayKey(at))}', style: T.muted),
+      Btn('Open large', () => ctx.open<void>(PhotoPage(file, name)), icon: Ph.full),
+      if (_d?.approved == true && docNames.containsKey(kind)) const Text('A new paper is checked again. Until then you cannot get bookings.', style: T.muted),
+      Btn('Replace', () {
+        ctx.close();
+        _choose(kind, name);
+      }, look: Look.line, icon: Ph.camera),
+    ]);
+  }
+
   void _choose(String kind, String name) => sheet<void>(
     context,
     name,
     (ctx) => [
-      Text(kind.startsWith('car_') ? 'Use a clear photo in daylight. Customers see it.' : kind == 'photo' ? 'Use a clear photo of your face. Customers see it.' : 'Keep the whole paper in the picture, with all text easy to read.', style: T.muted),
-      Btn('Take a photo', () {
+      if (kind == 'aadhaar') ...[
+        const Text('Cover the first 8 digits with paper before you take the photo, or use the masked Aadhaar from the UIDAI website. Only the last 4 digits may be seen.'),
+        const Text('We use it only to check who you are. Customers never see it. You can ask us to delete it at any time. By adding it you agree to this.', style: T.muted),
+      ] else
+        Text(kind.startsWith('car_') ? 'Use a clear photo in daylight. Customers see it.' : kind == 'photo' ? 'Use a clear photo of your face. Customers see it.' : 'Keep the whole paper in the picture, with all text easy to read.', style: T.muted),
+      Btn(kind == 'aadhaar' ? 'I agree, take a photo' : 'Take a photo', () {
         ctx.close();
         _add(kind, ImageSource.camera);
       }, icon: Ph.camera),
@@ -347,6 +398,29 @@ class _RegisterPageState extends State<RegisterPage> {
       }, look: Look.line, icon: Ph.image),
     ],
   );
+
+  Widget _paper(DriverAccount d, String kind, String name) {
+    final car = kind.startsWith('car_') ? d.card.photos.where((p) => 'car_${p.kind}' == kind).firstOrNull?.file : null, doc = d.docs[kind];
+    final file = kind == 'photo' ? d.photo : car ?? doc?.file, checked = kind == 'aadhaar' && file == null && d.aadhaarChecked;
+    return Semantics(
+      button: !checked,
+      child: InkWell(
+        onTap: _busy != null || checked ? null : () => _open(kind, name, file, doc?.at),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Row(
+            children: [
+              ClipRRect(borderRadius: BorderRadius.circular(10), child: Container(width: 58, height: 46, color: C.fill, child: file == null ? Icon(checked ? Ph.check : kind == 'photo' ? Ph.account : kind.startsWith('car_') ? Ph.camera : Ph.doc, size: 24, color: checked ? C.good : C.ink) : ServerImage(file, label: name, width: 58, height: 46, fallback: const Icon(Ph.doc, size: 24)))),
+              const Gap(14),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(name, style: const TextStyle(height: 1.25, fontWeight: FontWeight.w600)), Text(checked ? 'Checked. We deleted the copy.' : file != null ? 'Added. Tap to see it' : 'Tap to add', style: T.muted.copyWith(color: file != null || checked ? C.good : C.muted))])),
+              const Gap(8),
+              if (_busy == kind) const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: C.ink)) else if (!checked) Icon(file == null ? Ph.plus : Ph.next, size: file == null ? 22 : 18, color: file == null ? C.ink : C.muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -360,21 +434,12 @@ class _RegisterPageState extends State<RegisterPage> {
         if (d?.status == 'rejected') Box(border: C.bad, width: 2, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [const Text('Please fix this', style: TextStyle(color: C.bad, fontWeight: FontWeight.w800)), Text(d!.reason ?? '')])),
         if (d?.approved == true && !d!.planOn) Box(child: Column(children: [const Good('Your documents are approved', icon: Ph.check), const SizedBox(height: 12), Btn('Start monthly plan', () => context.open<void>(const PlanPage()))])),
         if (d != null) ...[
-          Row(children: [const Expanded(child: Text('Documents', style: T.title)), Text('${d.docs.length} of 5 added', style: T.muted)]),
-          Lines([
-            for (final e in {...docNames, 'photo': 'Your photo (customers see this)', 'car_front': 'Car from the front', 'car_inside': 'Seats and inside', 'car_boot': 'Boot space'}.entries)
-              Line(
-                e.key == 'photo' ? Ph.account : e.key.startsWith('car_') ? Ph.camera : Ph.doc,
-                e.value,
-                _busy == null ? () => _choose(e.key, e.value) : null,
-                end: _busy == e.key
-                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: C.ink))
-                    : (e.key == 'photo' ? d.photo != null : e.key.startsWith('car_') ? d.card.photos.any((p) => 'car_${p.kind}' == e.key) : d.docs.contains(e.key))
-                    ? const Text('Added', style: TextStyle(color: C.good, fontWeight: FontWeight.w800))
-                    : const Text('Upload', style: T.strong),
-              ),
-          ]),
-          const Row(children: [Icon(Ph.lock, size: 20, color: C.muted), SizedBox(width: 10), Expanded(child: Text('Only you and our checking team can see your documents.', style: T.muted))]),
+          Row(children: [const Expanded(child: Text('Your papers', style: T.title)), Text('${docNames.keys.where((k) => d.docs.containsKey(k) || (k == 'aadhaar' && d.aadhaarChecked)).length} of ${docNames.length} added', style: T.muted)]),
+          ClipRRect(borderRadius: BorderRadius.circular(4), child: TweenAnimationBuilder<double>(tween: Tween(end: docNames.keys.where((k) => d.docs.containsKey(k) || (k == 'aadhaar' && d.aadhaarChecked)).length / docNames.length), duration: const Duration(milliseconds: 500), curve: Curves.easeOutCubic, builder: (_, v, _) => LinearProgressIndicator(value: v, minHeight: 8, color: C.good, backgroundColor: C.press))),
+          Lines([for (final e in docNames.entries) _paper(d, e.key, e.value)]),
+          const Row(children: [Icon(Ph.lock, size: 20, color: C.muted), SizedBox(width: 10), Expanded(child: Text('Only you and our checking team can see these papers.', style: T.muted))]),
+          const Text('Photos for customers', style: T.title),
+          Lines([for (final e in const {'photo': 'Your photo', 'car_front': 'Car from the front', 'car_inside': 'Seats and inside', 'car_boot': 'Boot space'}.entries) _paper(d, e.key, e.value)]),
           const Text('Your car', style: T.title),
         ],
         Form(
@@ -402,7 +467,7 @@ class _RegisterPageState extends State<RegisterPage> {
                 Stepper2(label: 'Passenger seats', value: _seats, min: 1, max: 12, onChanged: (v) => setState(() => _seats = v)),
                 Stepper2(label: 'Bags that fit', value: _bags, min: 0, max: 20, onChanged: (v) => setState(() => _bags = v)),
                 SwitchListTile(contentPadding: EdgeInsets.zero, value: _ac, onChanged: (v) => setState(() => _ac = v), title: const Text('Car has AC', style: TextStyle(fontWeight: FontWeight.w600))),
-                SwitchListTile(contentPadding: EdgeInsets.zero, value: _call, onChanged: (v) => setState(() => _call = v), title: const Text('Show my mobile number on my web page', style: TextStyle(fontWeight: FontWeight.w600))),
+                if (d != null) Line(Ph.phone, 'Who sees your mobile number', null, text: const {'always': 'Every customer, also before booking', 'team': 'Nobody. Customers call our team, and we call you'}[d.numberShown] ?? 'The customer, after the ride is booked'),
                 for (final (name, date, set) in [('Insurance valid until', _insurance, (String v) => _insurance = v), ('Permit valid until', _permit, (String v) => _permit = v)])
                   Line(Ph.calendar, name, () async {
                     final v = await pickDay(context, date != null && date.compareTo(dayKey()) > 0 ? date : dayAfter(30), days: 3650);
@@ -441,13 +506,13 @@ class _PlanPageState extends State<PlanPage> {
   Widget build(BuildContext context) {
     final app = context.app, me = app.me;
     if (me == null) return const SizedBox();
-    final d = me.driver, s = me.settings;
+    final d = me.driver, s = me.settings, price = d?.planPrice ?? s.planPrice, free = price == 0;
     return Screen(
       title: 'Monthly plan',
       onRefresh: app.refreshMe,
       children: [
         const Text('One plan. Keep every rupee of your fare.', style: T.hero),
-        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [Text(rupees(s.planPrice), style: const TextStyle(fontSize: 68, height: 1, fontWeight: FontWeight.w800, letterSpacing: -2)), const SizedBox(width: 8), Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('for ${s.planDays} days', style: T.strong))]),
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [Text(free ? 'Free' : rupees(price), style: const TextStyle(fontSize: 68, height: 1, fontWeight: FontWeight.w800, letterSpacing: -2)), const SizedBox(width: 8), Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(free ? 'for you' : 'for ${s.planDays} days', style: T.strong))]),
         Box(
           color: C.ink,
           child: Column(
@@ -461,20 +526,24 @@ class _PlanPageState extends State<PlanPage> {
         if (d?.approved != true) ...[
           const Text('Your documents must be approved first.'),
           Btn('Go to documents', () => context.open<void>(const RegisterPage())),
+        ] else if (free) ...[
+          if (!d!.planOn) Btn('Turn my plan on', () => context.act('plan.free', const {}, 'Your plan is on.'), look: Look.go),
         ] else if (d!.paying != null)
           Box(color: C.warm, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [const Text('We are checking your payment', style: T.strong), Text('Reference ${d.paying!.ref}, sent ${d.paying!.at == null ? '' : ago(d.paying!.at!)}.', style: T.small)]))
         else ...[
-          if (s.onlinePay) Btn(d.planOn ? 'Renew now' : 'Pay ${rupees(s.planPrice)}', _online),
+          if (s.onlinePay) Btn(d.planOn ? 'Renew now' : 'Pay ${rupees(price)}', _online),
           if (s.businessUpi.isNotEmpty)
             Box(
+              color: C.white,
+              border: C.line,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(s.onlinePay ? 'Or pay by UPI yourself' : d.planOn ? 'Renew early' : 'Pay by UPI', style: T.title),
                   const SizedBox(height: 8),
-                  Text('1. Pay ${rupees(s.planPrice)} to ${s.businessUpi}'),
+                  Text('1. Pay ${rupees(price)} to ${s.businessUpi}'),
                   const SizedBox(height: 10),
-                  Btn('Open UPI app', () => payUpi(context, id: s.businessUpi, name: 'DirektCab', amount: s.planPrice, note: 'DirektCab plan'), look: Look.line),
+                  Btn('Open UPI app', () => payUpi(context, id: s.businessUpi, name: 'DirektCab', amount: price, note: 'DirektCab plan'), look: Look.line),
                   const SizedBox(height: 14),
                   Field('2. Enter the 12-digit reference (UTR)', _ref, number: true, max: 12),
                   const SizedBox(height: 10),

@@ -16,7 +16,7 @@ export function createMaps(env, cache, usage) {
   const fair = f => { if (waiting > 3) return Promise.resolve(null); waiting++; const p = turn.then(f).finally(() => waiting--); turn = p.catch(() => {}).then(() => new Promise(r => setTimeout(r, env.PHOTON_URL ? 50 : 1000))); return p; };
   const cached = async (k, f) => { const h = await cache.get(k); if (h) return h; const v = await f(); if (v != null) await cache.put(k, v); return v; };
   /* ---------- which service, with which key ---------- */
-  const KINDS = { ola: ['tiles', 'search', 'geocode', 'routes'], google: ['tiles'], other: ['tiles'] }, base = envKey ? { ola: { key: envKey, hint: envKey.slice(-4), credit: '', limit: Number(env.OLA_MONTHLY_LIMIT) || FREE_CALLS.ola, env: true } } : {};
+  const KINDS = { ola: ['tiles', 'search', 'geocode', 'routes', 'pumps'], google: ['tiles', 'pumps'], other: ['tiles'] }, base = envKey ? { ola: { key: envKey, hint: envKey.slice(-4), credit: '', limit: Number(env.OLA_MONTHLY_LIMIT) || FREE_CALLS.ola, env: true } } : {};
   let cfg = { map: '', search: '', keys: base };
   const has = s => !!cfg.keys[s]?.key, map = () => cfg.map ? (cfg.map === 'free' || !has(cfg.map) ? 'free' : cfg.map) : has('ola') && !env.TILE_URL ? 'ola' : 'free', search = () => cfg.search !== 'free' && has('ola') ? 'ola' : 'free';
 
@@ -32,10 +32,11 @@ export function createMaps(env, cache, usage) {
     const said = await r.json().then(d => String(d?.error?.message || d?.message || d?.error_message || '').replaceAll(key, 'the key').replace(/\s+/g, ' ').slice(0, 220), () => ''), no = [401, 403].includes(r.status) || (s === 'google' && r.status === 400);
     throw Object.assign(new Error(`${no ? `${NAMES[s]} does not accept the key.` : r.status === 429 ? `${NAMES[s]} says: too many calls.` : `${NAMES[s]} answered with error ${r.status}.`}${said ? ` It says: ${said}` : ''}`), { rest: no ? 6e5 : r.status === 429 ? 6e4 : 0 });
   }
+  const FREE_PART = { 'google:pumps': 30000 }; // Google gives 35,000 free searches in India, far fewer than map pictures
   /** Null means: use the free service now. */
   async function ask(s, kind, make, o = {}) {
-    const k = cfg.keys[s], id = `${s}:${kind}`; if (!k?.key) return null; await ready().catch(() => {}); if (!loaded || count(id) >= k.limit || pause[id] > Date.now()) return null;
-    try { const url = await make(k.key); fresh[id] = (fresh[id] || 0) + 1; const r = await send(s, k.key, url, o); if (r.ok) last[id] = { ok: true, seen: Date.now() }; return r; } catch (e) {
+    const k = cfg.keys[s], id = `${s}:${kind}`; if (!k?.key) return null; await ready().catch(() => {}); if (!loaded || count(id) >= Math.min(k.limit, FREE_PART[id] || k.limit) || pause[id] > Date.now()) return null;
+    try { const url = await make(k.key); fresh[id] = (fresh[id] || 0) + 1; const r = await send(s, k.key, url, { ...o, ...o.with?.(k.key) }); if (r.ok) last[id] = { ok: true, seen: Date.now() }; return r; } catch (e) {
       const text = 'rest' in e ? e.message : `${NAMES[s]} gave no usable answer.`; if (last[id]?.ok !== false || last[id].error !== text) console.error(`maps (${id}): ${text}`); if (e.rest !== 0) pause[id] = Date.now() + (e.rest || 15e3); last[id] = { ok: false, seen: Date.now(), error: text }; return null;
     }
   }
@@ -43,6 +44,36 @@ export function createMaps(env, cache, usage) {
   const read = async (kind, path, o, take) => { if (search() !== 'ola') return null; const r = await ask('ola', kind, olaUrl(path), o); if (!r) return null; try { return take(await r.json()); } catch { return null; } };
   const find = q => read('search', `/places/v1/autocomplete?input=${encodeURIComponent(q)}`, {}, d => (d.predictions || []).filter(p => p.geometry?.location).slice(0, 6).map(p => ({ name: p.description, lat: p.geometry.location.lat, lng: p.geometry.location.lng })));
   const some = l => l?.length ? l : null;
+
+  /* ---------- CNG pumps, asked live ---------- */
+  // Only places that say CNG themselves. A petrol pump without that word may have no gas for the car.
+  // The word must be in the name, not in the address: a tea shop "opposite CNG pump" is no pump.
+  const isCng = p => { const n = String(p.name || p.structured_formatting?.main_text || String(p.description || '').split(',')[0]), fuel = /gas_station|fuel|petrol|cng/i.test((p.types || []).join(' ')); return (/\bcng\b/i.test(n) || (fuel && /\b(adani (total )?gas|torrent gas|gujarat gas|sabarmati gas|mahanagar gas|indraprastha gas|gail gas)\b/i.test(n))) && !/\b(kits?|fitting|fitment|conversion|repair|service cent|spare|garage|cylinder|office|opp|opposite|near|behind)\b/i.test(n); };
+  const toPump = p => { const at = p.geometry?.location, name = String(p.name || p.structured_formatting?.main_text || p.description || 'CNG pump').split(',')[0].trim().slice(0, 80); return at && Number.isFinite(at.lat) && Number.isFinite(at.lng) ? { id: 'ola-' + String(p.place_id || p.reference || `${at.lat},${at.lng}`).slice(0, 120), name, address: String(p.formatted_address || p.structured_formatting?.secondary_text || p.description || '').replace(name + ', ', '').slice(0, 160), lat: at.lat, lng: at.lng } : null; };
+  const at2 = (lat, lng) => `${lat.toFixed(2)},${lng.toFixed(2)}`, textUrl = (lat, lng, q = 'CNG pump') => `/places/v1/textsearch?input=${encodeURIComponent(q)}&location=${at2(lat, lng)}&radius=30000&size=50`, nearUrl = (lat, lng) => `/places/v1/nearbysearch?layers=venue&types=gas_station&location=${at2(lat, lng)}&radius=30000&withCentroid=true&rankBy=distance&limit=50`;
+  // One question brings only a few answers, so each area is asked in different words.
+  const WORDS = [textUrl, (a, b) => textUrl(a, b, 'CNG station'), (a, b) => textUrl(a, b, 'CNG filling station'), nearUrl], areas = new Map(), known = new Map();
+  /** Pumps around one point. The answer is kept in memory for a day, so many drivers in one area share it. */
+  async function around(lat, lng) {
+    const a = Math.round(lat * 5) / 5, b = Math.round(lng * 5) / 5, id = `${a},${b}`, h = areas.get(id); if (h && h.until > Date.now()) return h.wait; const box = { until: Date.now() + 6e4 }; areas.set(id, box); if (areas.size > 3000) areas.delete(areas.keys().next().value);
+    const get = async url => { const r = await ask('ola', 'pumps', olaUrl(url(a, b))); return r ? await r.json().then(d => (d.predictions || d.results || []).filter(isCng).map(toPump).filter(Boolean), () => null) : null; };
+    box.wait = Promise.all(WORDS.map(get)).then(l => {
+      const list = [...new Map(l.flatMap(x => x || []).map(p => [p.id, p])).values()], all = l.every(Boolean); for (const p of list) known.set(p.id, p); while (known.size > 20000) known.delete(known.keys().next().value);
+      if (all) box.until = Date.now() + 864e5; else if (!l.some(Boolean)) areas.delete(id); return list;
+    }); return box.wait;
+  }
+  // Google Places, only while Google is the map: its places may not stand on another map. Nothing but the id is remembered.
+  const places = env.GOOGLE_PLACES_URL || 'https://places.googleapis.com', seenIds = new Set();
+  const fields = key => ({ headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.location,places.types,places.businessStatus,nextPageToken' } });
+  const googlePump = p => ({ id: 'g-' + p.id, name: String(p.displayName?.text || '').split(',')[0].slice(0, 80), address: String(p.formattedAddress || '').replace(/,? India$/, '').slice(0, 160), lat: p.location?.latitude, lng: p.location?.longitude, types: p.types, shut: /CLOSED/.test(p.businessStatus || '') });
+  async function googleFind(where, pages) {
+    const out = []; let token; for (let i = 0; i < pages; i++) {
+      const r = await ask('google', 'pumps', () => `${places}/v1/places:searchText`, { method: 'POST', body: JSON.stringify({ textQuery: 'CNG pump', pageSize: 20, languageCode: 'en', regionCode: 'IN', ...where, ...(token && { pageToken: token }) }), with: fields }); if (!r) break;
+      const d = await r.json().catch(() => ({})); out.push(...(d.places || []).map(googlePump).filter(p => isCng(p) && !p.shut && Number.isFinite(p.lat) && Number.isFinite(p.lng))); if (!(token = d.nextPageToken)) break;
+    }
+    for (const p of out) { delete p.types; delete p.shut; seenIds.add(p.id); } while (seenIds.size > 50000) seenIds.delete(seenIds.values().next().value); return out;
+  }
+  const encode = l => { let s = '', a = 0, b = 0; const put = v => { v = v < 0 ? ~(v << 1) : v << 1; while (v >= 32) { s += String.fromCharCode((32 | (v & 31)) + 63); v >>= 5; } s += String.fromCharCode(v + 63); }; for (const [x, y] of l) { const p = Math.round(x * 1e5), q = Math.round(y * 1e5); put(p - a); put(q - b); a = p; b = q; } return s; };
 
   /* ---------- map pictures ---------- */
   // Google wants a session for each kind of map. It lives about two weeks.
@@ -73,7 +104,9 @@ export function createMaps(env, cache, usage) {
     if (what !== 'search') await one('Map pictures', async () => image(await send(s, key, await address(s, 8, 180, 108, { big: false, sat: false })(key), { wait: 9000 })));
     if (s === 'google' && what !== 'search') await one('Satellite', async () => image(await send(s, key, await address(s, 8, 180, 108, { big: false, sat: true })(key), { wait: 9000 })));
     if (s === 'ola' && what !== 'map') { await one('Address search', async () => (await (await send(s, key, olaUrl('/places/v1/autocomplete?input=Rajkot')(key))).json()).predictions?.length); await one('Road routes', async () => (await (await send(s, key, olaUrl('/routing/v1/directions?origin=22.29,70.79&destination=22.47,70.06&overview=full')(key), { method: 'POST' })).json()).routes?.length); }
-    for (const t of out) { const id = `${s}:${{ 'Map pictures': 'tiles', 'Address search': 'search', 'Road routes': 'routes' }[t.name]}`; fresh[id] = (fresh[id] || 0) + (id.endsWith('undefined') ? 0 : 1); if (t.ok) delete pause[id]; } delete fresh[`${s}:undefined`]; return out;
+    if (s === 'ola' && !what) await one('CNG pumps', async () => { const r = await Promise.all([textUrl, nearUrl].map(async f => (await (await send(s, key, olaUrl(f(22.3, 70.8))(key))).json()).predictions || [])); if (!r.flat().filter(isCng).map(toPump).filter(Boolean).length) throw Object.assign(new Error('Ola Maps knows no CNG pump near Rajkot.'), { rest: 0 }); return true; });
+    if (s === 'google' && !what) await one('CNG pumps', async () => (await (await send(s, key, `${places}/v1/places:searchText`, { method: 'POST', body: JSON.stringify({ textQuery: 'CNG pump in Rajkot', pageSize: 5, regionCode: 'IN' }), ...fields(key) })).json()).places?.length);
+    for (const t of out) { const id = `${s}:${{ 'Map pictures': 'tiles', 'Address search': 'search', 'Road routes': 'routes', 'CNG pumps': 'pumps' }[t.name]}`; fresh[id] = (fresh[id] || 0) + (id.endsWith('undefined') ? 0 : 1); if (t.ok) delete pause[id]; } delete fresh[`${s}:undefined`]; return out;
   }
 
   return {
@@ -81,7 +114,7 @@ export function createMaps(env, cache, usage) {
     /** Takes over the choice of the admin. A key from the admin wins over the one in .env. */
     use(c) { const was = map(); cfg = { ...c, keys: { ...base, ...c.keys } }; for (const s in KINDS) if (cfg.keys[s]?.key !== this.seen?.[s]) for (const k of KINDS[s]) { delete pause[`${s}:${k}`]; delete last[`${s}:${k}`]; } this.seen = Object.fromEntries(Object.keys(KINDS).map(s => [s, cfg.keys[s]?.key])); if (was !== map()) tiles.clear(); },
     /** Shows the result of a test on the page of the admin. */
-    tested(s, tests) { for (const t of tests || []) { const k = { 'Map pictures': 'tiles', 'Address search': 'search', 'Road routes': 'routes' }[t.name]; if (k) last[`${s}:${k}`] = { ok: t.ok, seen: Date.now(), ...(t.error && { error: t.error }) }; } },
+    tested(s, tests) { for (const t of tests || []) { const k = { 'Map pictures': 'tiles', 'Address search': 'search', 'Road routes': 'routes', 'CNG pumps': 'pumps' }[t.name]; if (k) last[`${s}:${k}`] = { ok: t.ok, seen: Date.now(), ...(t.error && { error: t.error }) }; } },
     /** Names and credit lines that have to be on the map. */
     credits() { const s = map(); return s === 'ola' ? { credit: 'Ola Maps, © OpenStreetMap contributors', mark: 'Ola Maps' } : s === 'google' ? { credit: `Google Maps, ${copyright(false)}`, mark: 'Google Maps', sat: `Google Maps, ${copyright(true)}` } : s === 'other' ? { credit: cfg.keys.other.credit, mark: '' } : null; },
     /** For the admin: which service is on, does its key work, how much is used. Never the key itself. */
@@ -89,6 +122,14 @@ export function createMaps(env, cache, usage) {
     places: q => cached('p:' + q.toLowerCase(), async () => some(await find(q))
       || (await slow(() => j(`${nom}/search?format=jsonv2&countrycodes=in&limit=6&q=${encodeURIComponent(q)}`, { headers: head }))).map(p => ({ name: p.display_name.split(', ').slice(0, 3).join(', '), lat: +p.lat, lng: +p.lon }))),
     suggest: async q => search() === 'free' && !photon ? [] : cached('s:' + q.toLowerCase(), async () => some(await find(q)) || (!photon ? null : fair(async () => ((await j(`${photon}/api?lang=en&limit=8&bbox=68,6,98,38&q=${encodeURIComponent(q)}`, { headers: head })).features || []).filter(f => f.properties?.countrycode === 'IN' && f.properties.name).slice(0, 6).map(({ properties: p, geometry: g }) => ({ name: [...new Set([p.name, p.city || p.district || p.county, p.state])].filter(Boolean).join(', '), lat: g.coordinates[1], lng: g.coordinates[0] }))))),
+    /** Pumps by Ola near these points, and by Google in the box or along the road, when there are keys. [road] is a list of parts of the road. */
+    async pumps(points, { box, road } = {}) {
+      const byGoogle = map() === 'google' ? road ? Promise.all(road.map(l => googleFind({ searchAlongRouteParameters: { polyline: { encodedPolyline: encode(l) } } }, 2))) : Promise.all([googleFind({ locationRestriction: { rectangle: { low: { latitude: box[0], longitude: box[2] }, high: { latitude: box[1], longitude: box[3] } } } }, 3)]) : [];
+      const l = []; if (has('ola')) for (let i = 0; i < points.length; i += 5) l.push(...(await Promise.all(points.slice(i, i + 5).map(p => around(p[0], p[1])))).flat());
+      return [...new Map([...(await byGoogle).flat(), ...l].map(p => [p.id, p])).values()];
+    },
+    seenId: pid => seenIds.has(pid),
+    pump: pid => known.get(pid) || null,
     /** Every fuel station in India where OpenStreetMap says that it has CNG. */
     cng: env.OVERPASS_URL === 'off' ? null : async () => {
       const ask = '[out:json][timeout:170];area["ISO3166-1"="IN"][admin_level=2]->.i;(nwr["amenity"="fuel"]["fuel:cng"="yes"](area.i);nwr["amenity"="fuel"]["fuel:cng"!~"."]["name"~"CNG|Gujarat Gas|Mahanagar Gas|Indraprastha Gas|Sabarmati Gas|Adani Gas",i](area.i););out center tags;'; let last;

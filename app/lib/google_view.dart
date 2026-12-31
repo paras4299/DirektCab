@@ -8,6 +8,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart' as g;
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:material_ui/material_ui.dart';
 
+import 'company.dart';
 import 'config.dart';
 import 'ride_map.dart';
 import 'ui.dart';
@@ -141,6 +142,12 @@ class GoogleViewState extends State<GoogleView> with SingleTickerProviderStateMi
     t.paint(c, m - Offset(t.width / 2, t.height / 2));
   });
 
+  String _key(MapSpot s) => 'spot${s.look.name}${s.id == widget.map.chosen}${s.company.key}${identityHashCode(s.company.picture)}';
+  Future<g.BitmapDescriptor> _pump(SpotLook look, bool big, Company company) {
+    final size = Size(PumpPin.width(big) + 10, PumpPin.height(big) + 8);
+    return _paint(size, (c) => PumpPin(spotColor(look), big, company).paint(c, size));
+  }
+
   Future<g.BitmapDescriptor> _dot() => _paint(const Size(28, 28), (c) {
     _shadow(c, Path()..addOval(const Rect.fromLTWH(3, 3, 22, 22)));
     c.drawCircle(const Offset(14, 14), 11, Paint()..color = C.white);
@@ -158,7 +165,7 @@ class GoogleViewState extends State<GoogleView> with SingleTickerProviderStateMi
       if (m.car != null) 'car': () => _round(PhF.taxi, C.yellow, C.ink, 46, edge: C.ink),
       if (m.person != null) 'person': () => _round(PhF.account, C.ink, C.yellow, 44),
       if (m.you != null || widget.me != null) 'dot': _dot,
-      for (final s in m.spots) 'spot${s.look.name}${s.id == m.chosen}': () => _round(PhF.fuel, spotColor(s.look), C.white, s.id == m.chosen ? 52 : 38, edge: s.id == m.chosen ? C.ink : C.white),
+      for (final s in m.spots) _key(s): () => _pump(s.look, s.id == m.chosen, s.company),
     };
     var fresh = false;
     for (final e in want.entries) {
@@ -178,7 +185,7 @@ class GoogleViewState extends State<GoogleView> with SingleTickerProviderStateMi
     }
 
     for (final s in m.spots) {
-      add('s${s.id}', 'spot${s.look.name}${s.id == m.chosen}', LatLng(s.lat, s.lng), z: s.id == m.chosen ? 3 : 1, tap: s.onTap);
+      add('s${s.id}', _key(s), LatLng(s.lat, s.lng), anchor: Offset(.5, (PumpPin.height(s.id == m.chosen) + 1) / (PumpPin.height(s.id == m.chosen) + 8)), z: s.id == m.chosen ? 3 : 1, tap: s.onTap);
     }
     if (m.from != null) add('from', 'a${m.from!.short}', LatLng(m.from!.lat, m.from!.lng), anchor: const Offset(.5, 54 / 66), z: 4);
     if (m.to != null && !widget.local) add('to', 'b${m.to!.short}', LatLng(m.to!.lat, m.to!.lng), anchor: const Offset(.5, 54 / 66), z: 4);

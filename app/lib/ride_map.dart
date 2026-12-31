@@ -7,6 +7,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:material_ui/material_ui.dart';
 
+import 'company.dart';
 import 'google_view.dart';
 import 'tracking.dart';
 import 'ui.dart';
@@ -15,7 +16,8 @@ import 'ui.dart';
 enum SpotLook { good, bad, unknown }
 
 class MapSpot {
-  const MapSpot(this.id, this.lat, this.lng, this.look, this.name, this.onTap);
+  const MapSpot(this.id, this.lat, this.lng, this.look, this.name, this.onTap, [this.company = Company.none]);
+  final Company company;
   final String id, name;
   final double lat, lng;
   final SpotLook look;
@@ -23,6 +25,36 @@ class MapSpot {
 }
 
 Color spotColor(SpotLook l) => switch (l) { SpotLook.good => C.good, SpotLook.bad => C.bad, SpotLook.unknown => const Color(0xFF4A4A4A) };
+
+/// A pin with the sign of the company. Its colour says if there is gas, its tip stands on the pump.
+class PumpPin extends CustomPainter {
+  PumpPin(this.color, this.big, this.company) : _picture = company.picture;
+  final Color color;
+  final Company company;
+  final Object? _picture;
+  final bool big;
+  static double width(bool big) => big ? 58 : 42;
+  static double height(bool big) => width(big) * 1.26;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = width(big), r = w / 2, m = Offset(size.width / 2, r + 1), tip = Offset(m.dx, 1 + height(big));
+    // A round head that runs into a point.
+    final pin = Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..quadraticBezierTo(m.dx - r * .22, m.dy + r * 1.12, m.dx - r * .72, m.dy + r * .694)
+      ..arcToPoint(Offset(m.dx + r * .72, m.dy + r * .694), radius: Radius.circular(r), largeArc: true)
+      ..quadraticBezierTo(m.dx + r * .22, m.dy + r * 1.12, tip.dx, tip.dy)
+      ..close();
+    canvas
+      ..drawShadow(pin, const Color(0xFF000000), 3, false)
+      ..drawPath(pin, Paint()..color = big && color == spotColor(SpotLook.unknown) ? C.ink : color)
+      ..drawCircle(m, r - 3.2, Paint()..color = C.white);
+    company.paint(canvas, m, r - 5);
+  }
+
+  @override
+  bool shouldRepaint(PumpPin old) => old.color != color || old.big != big || old.company != company || old._picture != _picture;
+}
 
 /// The one map used everywhere: roads or satellite pictures, the route, both ends and moving cars.
 class RideMap extends StatefulWidget {
@@ -206,9 +238,10 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
               for (final s in [...widget.spots.where((s) => s.id != widget.chosen), ...widget.spots.where((s) => s.id == widget.chosen)])
                 Marker(
                   point: LatLng(s.lat, s.lng),
-                  width: s.id == widget.chosen ? 54 : 42,
-                  height: s.id == widget.chosen ? 54 : 42,
-                  child: Semantics(button: true, label: s.name, child: GestureDetector(onTap: s.onTap, child: DecoratedBox(decoration: BoxDecoration(color: spotColor(s.look), shape: BoxShape.circle, border: Border.all(color: s.id == widget.chosen ? C.ink : C.white, width: 3), boxShadow: const [BoxShadow(color: Color(0x59000000), blurRadius: 7, offset: Offset(0, 2))]), child: Icon(PhF.fuel, size: s.id == widget.chosen ? 28 : 21, color: C.white)))),
+                  width: PumpPin.width(s.id == widget.chosen) + 8,
+                  height: PumpPin.height(s.id == widget.chosen) + 4,
+                  alignment: Alignment.topCenter,
+                  child: Semantics(button: true, label: s.name, child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: s.onTap, child: CustomPaint(painter: PumpPin(spotColor(s.look), s.id == widget.chosen, s.company)))),
                 ),
             ],
           ),

@@ -546,7 +546,7 @@ export function createActions({ db, maps, hash, passwords, mail, push, payments,
       await c.q("update messages set text='Message deleted' where sender=$1", [u.id]);
       await c.q("update drivers set name='Deleted driver', car='', color='', plate='', upi='', photo=null, status='deleted', plan_until=null, slug=null, about='', home_name=null, home_lat=null, home_lng=null where id=$1", [u.id]);
       await c.q("update requests set status='cancelled' where customer_id=$1 and status='open'", [u.id]); await c.q("update offers set status='withdrawn' where driver_id=$1 and status='open'", [u.id]); await c.q("update requests set note='' where customer_id=$1", [u.id]); await c.q("update bookings set passenger_name=null, passenger_phone=null where customer_id=$1", [u.id]);
-      for (const t of ['car_photos where driver_id', 'driver_days where driver_id', 'expenses where driver_id', 'searches where user_id', 'password_resets where user_id', 'driver_docs where driver_id', 'files where owner', 'notifs where user_id', 'alerts where user_id', 'saved_drivers where user_id', 'push_tokens where user_id', 'sessions where user_id']) await c.q(`delete from ${t}=$1`, [u.id]);
+      for (const t of ['cng_reviews where driver_id', 'car_photos where driver_id', 'driver_days where driver_id', 'expenses where driver_id', 'searches where user_id', 'password_resets where user_id', 'driver_docs where driver_id', 'files where owner', 'notifs where user_id', 'alerts where user_id', 'saved_drivers where user_id', 'push_tokens where user_id', 'sessions where user_id']) await c.q(`delete from ${t}=$1`, [u.id]);
       await c.q("update users set name='Deleted user', phone=null, email=null, pass=null, contact_name=null, contact_phone=null, deleted=true, admin=false where id=$1", [u.id]); return {};
     }
   const findUser = (c, key) => { const p = mobile(key); return p && !key.includes('@') ? c.one('select * from users where phone=$1 and not deleted', [p]) : c.one('select * from users where lower(email)=$1 and not deleted', [key]); };
@@ -570,8 +570,8 @@ export function createActions({ db, maps, hash, passwords, mail, push, payments,
   const calls = createCalls({ settings, fail, id, limit, changed, notify, push, turn, DRV, ACTIVE }); Object.assign(A, calls.A);
   const PUBLIC = new Set(['call.decline', 'auth.signup', 'auth.login', 'auth.forgot', 'auth.reset', 'shared']);
   // These talk to outside services or must keep their counters, so they manage their own transactions.
-  const OUTSIDE = new Set(['auth.signup', 'auth.login', 'auth.forgot', 'auth.reset', 'me.password', 'request.post', 'trip.post', 'booking.start', 'places', 'suggest', 'cng.route', 'admin.cng.import', 'admin.maps', 'admin.maps.test', 'admin.maps.save', 'admin.maps.pick', 'admin.maps.remove', 'reverse', 'plan.online', 'fare.check']);
-  const publicFile = async fid => !!await db.one("select 1 from drivers where photo=$1 and status='approved' union all select 1 from car_photos p join drivers d on d.id=p.driver_id where p.file=$1 and d.status='approved'", [fid]);
+  const OUTSIDE = new Set(['auth.signup', 'auth.login', 'auth.forgot', 'auth.reset', 'me.password', 'request.post', 'trip.post', 'booking.start', 'places', 'suggest', 'cng.near', 'cng.route', 'admin.cng.import', 'admin.maps', 'admin.maps.test', 'admin.maps.save', 'admin.maps.pick', 'admin.maps.remove', 'reverse', 'plan.online', 'fare.check']);
+  const publicFile = async fid => !!await db.one("select 1 from drivers where photo=$1 and status='approved' union all select 1 from car_photos p join drivers d on d.id=p.driver_id where p.file=$1 and d.status='approved' union all select 1 from cng_logos where file=$1", [fid]);
   return {
     publicFile,
     async call(name, q, ctx) {

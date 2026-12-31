@@ -1,0 +1,8 @@
+// Which company a CNG pump belongs to, from its name and address. The gas company counts before the petrol pump it stands on.
+export const COMPANIES = {
+  adani: ['Adani Gas', /\badani\b|\batgl\b/i], gujarat: ['Gujarat Gas', /\bgujarat gas\b|\bggl\b|\bgspc\b/i], torrent: ['Torrent Gas', /\btorrent\b/i], sabarmati: ['Sabarmati Gas', /\bsabarmati\b/i], charotar: ['Charotar Gas', /\bcharotar\b/i], vadodara: ['Vadodara Gas', /\bvadodara gas\b|\bvgl\b/i], irm: ['IRM Energy', /\birm\b/i],
+  igl: ['Indraprastha Gas', /\bindraprastha\b|\bigl\b/i], mgl: ['Mahanagar Gas', /\bmahanagar gas\b|\bmgl\b/i], mngl: ['Maharashtra Natural Gas', /\bmaharashtra natural\b|\bmngl\b/i], gail: ['GAIL Gas', /\bgail\b/i], megha: ['Megha Gas', /\bmegha\b|\bmeil\b/i], think: ['THINK Gas', /\bthink gas\b/i], green: ['Green Gas', /\bgreen gas\b/i], agp: ['AG&P Pratham', /\bag ?& ?p\b|\bpratham\b/i], hcg: ['Haryana City Gas', /\bharyana city gas\b/i], bgl: ['Bhagyanagar Gas', /\bbhagyanagar\b/i],
+  iocl: ['Indian Oil', /\bindian ?oil\b|\biocl?\b/i], hp: ['HP', /\bhpcl\b|\bhp\b|\bhindustan petroleum\b/i], bpcl: ['Bharat Petroleum', /\bbpcl?\b|\bbharat petroleum\b/i], jio: ['Jio-bp', /\bjio\b|\breliance\b/i], nayara: ['Nayara', /\bnayara\b|\bessar\b/i], shell: ['Shell', /\bshell\b/i],
+};
+const OIL = new Set(['iocl', 'hp', 'bpcl', 'jio', 'nayara', 'shell']), find = (t, oil) => Object.keys(COMPANIES).find(k => OIL.has(k) === oil && COMPANIES[k][1].test(t)) || null;
+export const companyOf = p => find(`${p.name} ${p.brand || ''}`, false) || find(p.address || '', false) || find(`${p.name} ${p.brand || ''}`, true) || find(p.address || '', true) || '';

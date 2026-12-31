@@ -57,7 +57,7 @@ With the key every map in the Android app is Google Maps, with satellite picture
 
 Admin, Maps: add a key for Ola Maps, Google Maps or another map service, test it, and choose which map the app shows and who does address search and road routes. Each key is tested before it is saved, stored encrypted with `SECRET`, and never sent to the app or shown again. No new app is needed. Set a monthly limit for each service: after it, and when a service fails, the free map is used by itself.
 
-For Google the server needs a key with "Map Tiles API" (India: 700,000 pictures a month free, December 2026). It also gives sharp satellite pictures. Search and routes are not offered by Google here, because its terms do not let us keep routes in the database.
+For Google the server needs a key with "Map Tiles API" (India: 700,000 pictures a month free, December 2026). It also gives sharp satellite pictures. Turn on "Places API (New)" for the same key too: then drivers also see the CNG pumps of Google while Google is the chosen map (India: 35,000 searches a month free, December 2026; the server stops at 30,000). Search and routes are not offered by Google here, because its terms do not let us keep routes in the database.
 
 You can also set the Ola key in `.env`, as below. A key from the admin wins.
 
@@ -71,7 +71,11 @@ No new app is needed. When Ola does not answer, or the monthly limit is reached,
 
 ### CNG pumps
 
+OpenStreetMap knows only a small part of the CNG pumps in India. With an Ola key (Admin, Maps) the server also asks Ola Maps live around the driver or along his road, and shows only places that say CNG themselves. The admin can add one pump or paste a whole list.
+
 The server takes all pumps with CNG in India from OpenStreetMap once a week and tries again every 10 minutes when that service is busy. `OVERPASS_URL=off` turns it off. Drivers tell each other about gas, line and price, and add missing pumps. The admin checks new and reported pumps under CNG pumps.
+
+Drivers rate and review pumps, confirm prices and filter by distance, gas and company. The app shows a coloured circle with the short name of the company. Under CNG pumps, Company icons, the admin can add a picture for each company. Use only logos that you are allowed to use.
 
 ### What the admin controls
 

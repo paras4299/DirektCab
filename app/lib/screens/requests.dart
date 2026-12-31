@@ -193,7 +193,7 @@ class RequestPage extends StatelessWidget {
       return MapSheet(
         start: .66,
         map: RideMap(route: r.route, from: r.from, to: r.to, round: false, pad: const EdgeInsets.fromLTRB(60, 130, 96, 50)),
-        top: [FloatBtn(Ph.back, 'Back', () => context.close()), const Spacer(), FloatBtn(Ph.map, 'Open in Google Maps', () => openMaps(context, mapsRoute(r.to, from: r.from)), text: 'Google Maps')],
+        top: [FloatBtn(Ph.back, 'Back', () => context.close()), const Spacer(), FloatBtn(Ph.map, 'Open in Google Maps', () => openMaps(context, mapsRoute(context.read, r.to, from: r.from)), text: 'Google Maps')],
         footer: [
           if (!r.mine && open && own?.status != 'accepted') Btn(own == null || own.status == 'declined' ? 'Send your price' : 'Change your price', () => _offer(context, r, own, again), look: Look.go),
           if (own?.status == 'open')

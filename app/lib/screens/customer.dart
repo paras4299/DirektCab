@@ -570,7 +570,7 @@ class TripPage extends StatelessWidget {
             await again();
           }),
           const Gap(10),
-          FloatBtn(Ph.map, 'Open in Google Maps', () => openMaps(context, mapsRoute(drop, from: pickup)), text: 'Google Maps'),
+          FloatBtn(Ph.map, 'Open in Google Maps', () => openMaps(context, mapsRoute(context.read, drop, from: pickup)), text: 'Google Maps'),
         ],
         footer: [
           Row(

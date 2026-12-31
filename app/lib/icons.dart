@@ -151,4 +151,5 @@ abstract final class PhF {
   static const bell = IconData(0xe0ce, fontFamily: 'PhosphorFill');
   static const people = IconData(0xe4d6, fontFamily: 'PhosphorFill');
   static const gauge = IconData(0xe628, fontFamily: 'PhosphorFill');
+  static const fuel = IconData(0xe768, fontFamily: 'PhosphorFill');
 }

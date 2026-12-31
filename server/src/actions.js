@@ -1,5 +1,5 @@
 // DirektCab rules. Every action runs in one database transaction unless it is marked "outside".
-import { km, project, thin, match, istDay } from './geo.js'; import { createCalls } from './calls.js'; import { createControl } from './control.js';
+import { km, project, thin, match, istDay } from './geo.js'; import { createCalls } from './calls.js'; import { createControl } from './control.js'; import { createCng } from './cng.js';
 // Runs on Node, and in the browser preview, so it uses only the standard Web Crypto.
 const randomInt = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
 const newToken = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/[+/=]/g, c => ({ '+': '-', '/': '_', '=': '' })[c]);
@@ -41,7 +41,7 @@ const bookingOf = r => ({
   terms: r.terms, passenger: r.passenger_name ? { name: r.passenger_name, phone: r.passenger_phone } : null,
   readyAt: r.ready_at, readyAsked: r.ready_asked, readyLate: r.ready_late, spot: r.spot_at ? { lat: r.spot_lat, lng: r.spot_lng, at: r.spot_at } : null,
   paid: r.paid, rating: r.rating, overcharge: r.overcharge, review: r.review });
-const settingsOf = r => ({ planPrice: r.plan_price, planDays: r.plan_days, trialDays: r.trial_days, businessUpi: r.business_upi, freeCancelHours: r.free_cancel_hours, cancelFee: r.cancel_fee, detourKm: r.detour_km, supportPhone: r.support_phone, phoneMode: r.phone_mode, calendar: r.calendar, calls: r.calls, requests: r.requests, signup: r.signup, announcement: r.announcement });
+const settingsOf = r => ({ planPrice: r.plan_price, planDays: r.plan_days, trialDays: r.trial_days, businessUpi: r.business_upi, freeCancelHours: r.free_cancel_hours, cancelFee: r.cancel_fee, detourKm: r.detour_km, supportPhone: r.support_phone, phoneMode: r.phone_mode, calendar: r.calendar, calls: r.calls, requests: r.requests, signup: r.signup, cng: r.cng, announcement: r.announcement });
 /** A local ride has no other end: its second name says how long the cab stays, like '8 h local ride, 80 km'. */
 const wayText = (a, b) => { const x = String(a).split(',')[0], y = String(b).split(',')[0]; return /^\d+ h local ride/.test(y) ? `${x}, ${y}` : `${x} to ${y}`; };
 const PACKS = { 2: 20, 4: 40, 6: 60, 8: 80, 10: 100, 12: 120 };
@@ -50,6 +50,7 @@ const ACTIVE = `d.status = 'approved' and d.plan_until > now() and not u.blocked
 
 const requestOf = r => ({ hours: r.route.src === 'local' ? r.route.min / 60 : null, id: r.id, customerId: r.customer_id, from: P(r, 'from'), to: P(r, 'to'), leave: r.leave, flexible: r.flexible, people: r.people, carType: r.car_type, cars: r.cars, days: r.days, budget: r.budget, note: r.note, km: r.route.km, min: r.route.min, status: r.status, at: r.created_at });
 
+const MAPS = { free: 'Free map', ola: 'Ola Maps', google: 'Google Maps', other: 'Other map' };
 export function createActions({ db, maps, hash, passwords, mail, push, payments, towns = [], turn = async () => [], config }) {
   const { dev } = config;
   /* ---------- helpers; "c" is the open transaction ---------- */
@@ -493,7 +494,7 @@ export function createActions({ db, maps, hash, passwords, mail, push, payments,
 
     /* ---------- maps ---------- */
     /** While typing. No answer is not an error: the app always has its own list of towns. */
-    async suggest(_c, q, u) { await limit('sug' + u.id, 300, HOUR); const t = str(q.q, 'a place', 3, 100); try { return await maps.suggest?.(t) ?? (maps.provider === 'ola' ? await maps.places(t) : []); } catch (e) { console.error('suggest:', e.message); return []; } },
+    async suggest(_c, q, u) { await limit('sug' + u.id, 300, HOUR); const t = str(q.q, 'a place', 3, 100); try { return await maps.suggest?.(t) ?? []; } catch (e) { console.error('suggest:', e.message); return []; } },
     async places(_c, q, u) { await limit('geo' + u.id, 150, HOUR); try { return await maps.places(str(q.q, 'a place', 3, 100)); } catch (e) { if (e instanceof AppError) throw e; console.error('places:', e.message); fail(503, 'Address search is not available right now. Choose a city or use the map.'); } },
     async reverse(_c, q, u) { await limit('geo' + u.id, 150, HOUR); const lat = Number(q.lat), lng = Number(q.lng); if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) fail(400, 'Bad location.'); return { name: await maps.reverse(lat, lng).catch(() => null) }; },
 
@@ -526,6 +527,12 @@ export function createActions({ db, maps, hash, passwords, mail, push, payments,
     },
     async 'admin.sos'(c, q) { if (!await c.one("update sos set status='closed' where id=$1 returning 1 ok", [String(q.id || '')])) fail(404, 'Not found.'); return {}; },
     async 'admin.block'(c, q, u) { const x = await c.one('update users set blocked = not blocked where id=$1 and not admin and id<>$2 returning blocked, name', [String(q.id || ''), u.id]) || fail(400, 'This account cannot be blocked.'); await control.log(c, u, x.blocked ? 'Blocked account' : 'Unblocked account', x.name); if (x.blocked) { await c.q('delete from sessions where user_id=$1', [q.id]); await changed(c, q.id, { t: 'out' }); } return x; },
+    /** Map services: which one is on, their keys (never sent back) and how many calls are used. The tests ask the service, so nothing here runs inside a transaction. */
+    async 'admin.maps'() { return maps.admin.list(); },
+    async 'admin.maps.test'(_c, q, u) { await limit('mt' + u.id, 30, HOUR); return { tests: await maps.admin.test(q) }; },
+    async 'admin.maps.save'(_c, q, u) { await limit('mt' + u.id, 30, HOUR); const r = await maps.admin.save(q); await db.tx(async c => { await r.write(c, u); await control.log(c, u, r.changed ? 'Saved map key' : 'Changed map limit', MAPS[r.s]); }); return { tests: r.tests, ...await maps.admin.done(r) }; },
+    async 'admin.maps.pick'(_c, q, u) { await limit('mt' + u.id, 30, HOUR); const r = await maps.admin.pick(q); await db.tx(async c => { await r.write(c); await control.log(c, u, r.what === 'map' ? 'Changed the map' : 'Changed search and routes', MAPS[r.v]); }); return maps.admin.list(); },
+    async 'admin.maps.remove'(_c, q, u) { const r = await maps.admin.remove(q); await db.tx(async c => { await r.write(c); await control.log(c, u, 'Removed map key', MAPS[r.s]); }); return maps.admin.list(); },
     async 'admin.settings'(c, q, u) {
       const b = String(q.businessUpi || '').trim(); if (b && !upiOk(b)) fail(400, 'Enter a valid UPI ID for payments.'); await control.log(c, u, 'Changed settings', null, `plan ${rs(q.planPrice)} for ${q.planDays} days`);
       return settingsOf(await c.one('update settings set plan_price=$1,plan_days=$2,trial_days=$3,free_cancel_hours=$4,cancel_fee=$5,detour_km=$6,business_upi=$7,support_phone=$8 where id=1 returning *', [int(q.planPrice, 'Plan price', 1, 10000), int(q.planDays, 'Plan days', 1, 366), int(q.trialDays, 'Free trial days', 0, 90), int(q.freeCancelHours, 'Free cancel hours', 0, 48), int(q.cancelFee, 'Cancel fee', 0, 100), int(q.detourKm, 'Pickup range', 2, 50), b, String(q.supportPhone || '').replace(/[^\d+]/g, '').slice(0, 15)]));
@@ -559,10 +566,11 @@ export function createActions({ db, maps, hash, passwords, mail, push, payments,
 
   const signFile = async (fid, e) => (await hash(`file:${fid}:${e}`)).slice(0, 48);
   const control = createControl({ fail, str, int, mobile, email, dateOr, place, upiOk, id, rs, D, istDay, LIVE, OPEN, CAR_TYPES, DOCS, DRV, settings, notify, changed, link, planOn, docsOf, photosOf, scores, calendars, more, setTrip, declineOthers, removeAccount, priceOf, wayText }); Object.assign(A, control.A);
+  const cng = createCng({ fail, str, id, D, km, project, settings, tellAdmins, notify, log: control.log, limit, roadRoute, place, maps, db, dev }); Object.assign(A, cng.A);
   const calls = createCalls({ settings, fail, id, limit, changed, notify, push, turn, DRV, ACTIVE }); Object.assign(A, calls.A);
   const PUBLIC = new Set(['call.decline', 'auth.signup', 'auth.login', 'auth.forgot', 'auth.reset', 'shared']);
   // These talk to outside services or must keep their counters, so they manage their own transactions.
-  const OUTSIDE = new Set(['auth.signup', 'auth.login', 'auth.forgot', 'auth.reset', 'me.password', 'request.post', 'trip.post', 'booking.start', 'places', 'suggest', 'reverse', 'plan.online', 'fare.check']);
+  const OUTSIDE = new Set(['auth.signup', 'auth.login', 'auth.forgot', 'auth.reset', 'me.password', 'request.post', 'trip.post', 'booking.start', 'places', 'suggest', 'cng.route', 'admin.cng.import', 'admin.maps', 'admin.maps.test', 'admin.maps.save', 'admin.maps.pick', 'admin.maps.remove', 'reverse', 'plan.online', 'fare.check']);
   const publicFile = async fid => !!await db.one("select 1 from drivers where photo=$1 and status='approved' union all select 1 from car_photos p join drivers d on d.id=p.driver_id where p.file=$1 and d.status='approved'", [fid]);
   return {
     publicFile,
@@ -591,9 +599,10 @@ export function createActions({ db, maps, hash, passwords, mail, push, payments,
       if (!u) await db.q('insert into users(id,name,email,pass,admin) values($1,$2,$3,$4,true)', [id(), name, m, pass]);
       else { const same = await passwords.check(pw, u.pass); await db.q('update users set admin=true, pass=$2 where id=$1', [u.id, same ? u.pass : pass]); if (!same) await db.q('delete from sessions where user_id=$1', [u.id]); }
     },
+    cngSync: cng.sync,
     sweep: () => db.tx(async c => {
       if (!(await c.one('select pg_try_advisory_xact_lock(7262) ok')).ok) return; // only one server copy cleans up at a time
-      await calls.sweep(c); await control.sweep(c); await c.q('delete from password_resets where until < now()'); await c.q("delete from searches where at < now() - interval '60 days'"); for (const r of await c.q("update requests set status='expired' where status='open' and leave < now() returning id")) await c.q("update offers set status='declined' where request_id=$1 and status='open'", [r.id]); await c.q('delete from sessions where until < now()'); await c.q("delete from alerts where date < (now() at time zone 'Asia/Kolkata')::date"); await c.q("delete from notifs where at < now() - interval '60 days'"); await c.q("delete from rate_limits where start < now() - interval '2 days'"); await c.q("delete from geo_cache where at < now() - interval '30 days'");
+      await calls.sweep(c); await control.sweep(c); await cng.sweep(c); await c.q('delete from password_resets where until < now()'); await c.q("delete from searches where at < now() - interval '60 days'"); for (const r of await c.q("update requests set status='expired' where status='open' and leave < now() returning id")) await c.q("update offers set status='declined' where request_id=$1 and status='open'", [r.id]); await c.q('delete from sessions where until < now()'); await c.q("delete from alerts where date < (now() at time zone 'Asia/Kolkata')::date"); await c.q("delete from notifs where at < now() - interval '60 days'"); await c.q("delete from rate_limits where start < now() - interval '2 days'"); await c.q("delete from geo_cache where at < now() - interval '30 days'");
       await c.q("delete from files f where at < now() - interval '1 day' and not exists (select 1 from driver_docs d where d.file=f.id) and not exists (select 1 from drivers d where d.photo=f.id) and not exists (select 1 from car_photos p where p.file=f.id)");
       for (const t of await c.q("update trips set status='expired' where status='open' and leave < now() - interval '1 hour' returning id")) await declineOthers(c, t.id, null, 'This driver did not answer in time. Please choose another driver.');
       for (const d of await c.q("update drivers set warned_for=plan_until where status='approved' and plan_until > now() and plan_until < now() + interval '3 days' and warned_for is distinct from plan_until returning id")) await notify(c, d.id, 'Your plan ends in less than 3 days. Renew to keep getting customers.', { view: 'plan' });

@@ -6,6 +6,7 @@ import '../ui.dart';
 import 'account.dart';
 import 'booking.dart';
 import 'business.dart';
+import 'cng.dart';
 import 'chat.dart';
 import 'customer.dart';
 import 'home.dart';
@@ -110,7 +111,7 @@ class _DriverTop extends StatelessWidget {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final (icon, label, page) in <(IconData, String, Widget)>[(PhF.megaphone, 'Requests', const OpenRequestsPage()), (PhF.calendar, 'My days', const CalendarPage()), (PhF.qr, 'My QR page', const MyPage()), (PhF.wallet, 'My plan', const PlanPage())])
+            for (final (icon, label, page) in <(IconData, String, Widget)>[(PhF.megaphone, 'Requests', const OpenRequestsPage()), (PhF.calendar, 'My days', const CalendarPage()), (PhF.qr, 'My QR page', const MyPage()), if (context.app.me?.settings.cng ?? true) (PhF.fuel, 'CNG pumps', const CngPage()) else (PhF.wallet, 'My plan', const PlanPage())])
               Expanded(
                 child: Semantics(
                   button: true,

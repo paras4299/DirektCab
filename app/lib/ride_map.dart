@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -6,16 +7,33 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:material_ui/material_ui.dart';
 
+import 'google_view.dart';
 import 'tracking.dart';
 import 'ui.dart';
 
+/// A place on the map that can be tapped, like a CNG pump.
+enum SpotLook { good, bad, unknown }
+
+class MapSpot {
+  const MapSpot(this.id, this.lat, this.lng, this.look, this.name, this.onTap);
+  final String id, name;
+  final double lat, lng;
+  final SpotLook look;
+  final VoidCallback onTap;
+}
+
+Color spotColor(SpotLook l) => switch (l) { SpotLook.good => C.good, SpotLook.bad => C.bad, SpotLook.unknown => const Color(0xFF4A4A4A) };
+
 /// The one map used everywhere: roads or satellite pictures, the route, both ends and moving cars.
 class RideMap extends StatefulWidget {
-  const RideMap({super.key, this.route, this.from, this.to, this.car, this.height = 230, this.center, this.zoom = 5, this.controller, this.onMoved, this.onStill, this.round = true, this.pad = const EdgeInsets.fromLTRB(54, 54, 54, 40), this.you, this.person, this.lines = const [], this.follow = false, this.tools = true, this.bottom = 0});
+  const RideMap({super.key, this.route, this.from, this.to, this.car, this.height = 230, this.center, this.zoom = 5, this.controller, this.onMoved, this.onStill, this.round = true, this.pad = const EdgeInsets.fromLTRB(54, 54, 54, 40), this.you, this.person, this.spots = const [], this.chosen, this.follow = false, this.tools = true, this.bottom = 0});
   final RoadRoute? route;
   final Place? from, to, you;
   final CarPosition? car, person;
-  final List<(Place, Place)> lines;
+  final List<MapSpot> spots;
+
+  /// The spot that is shown larger.
+  final String? chosen;
   final double? height;
   final LatLng? center;
   final double zoom, bottom;
@@ -36,6 +54,7 @@ class RideMap extends StatefulWidget {
 class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
   late final MapController _map = widget.controller ?? MapController();
   late final AnimationController _fly = AnimationController(vsync: this, duration: const Duration(milliseconds: 420));
+  final _google = GlobalKey<GoogleViewState>();
   bool _ready = false, _moved = false, _finding = false;
   LatLng? _me;
   void Function()? _step;
@@ -49,6 +68,7 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
   /// Glides to a place instead of jumping.
   void glide(LatLng to, double zoom) {
     if (!_ready) return;
+    if (useGoogle) return unawaited(_google.currentState?.glide(to, zoom));
     if (_step != null) _fly.removeListener(_step!);
     final a = _map.camera.center, z = _map.camera.zoom;
     if (MediaQuery.disableAnimationsOf(context)) {
@@ -67,11 +87,15 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
     });
   }
 
-  void _zoom(double by) => glide(_map.camera.center, (_map.camera.zoom + by).clamp(4, 19));
+  LatLng get _mid => useGoogle ? _google.currentState?.center ?? const LatLng(22.4, 77.5) : _map.camera.center;
+  double get _level => useGoogle ? _google.currentState?.zoom ?? 5 : _map.camera.zoom;
+  void _zoom(double by) => glide(_mid, (_level + by).clamp(4, 19));
 
   void _again() {
     final fit = _fit(context.getInheritedWidgetOfExactType<MapCover>());
-    if (fit != null) {
+    if (fit != null && useGoogle) {
+      unawaited(_google.currentState?.fit());
+    } else if (fit != null) {
       final c = fit.fit(_map.camera);
       glide(c.center, c.zoom);
     } else if (_local) {
@@ -92,7 +116,7 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
       final p = await Tracking.here();
       if (!mounted) return;
       setState(() => _me = LatLng(p.latitude, p.longitude));
-      glide(_me!, math.max(_map.camera.zoom, 16));
+      glide(_me!, math.max(_level, 16));
     } catch (_) {
       app.say('Could not find your location. Go near a window and try again.', error: true);
     } finally {
@@ -144,7 +168,9 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) => ValueListenableBuilder(valueListenable: RideMap.satellite, builder: (context, sat, _) => _build(context, sat));
 
   Widget _build(BuildContext context, bool wantSat) {
-    final app = context.app, line = _line, base = BaseMap.data, cover = MapCover.of(context);
+    final cover = MapCover.of(context);
+    if (useGoogle) return _googleMap(context, wantSat, cover);
+    final app = context.app, line = _line, base = BaseMap.data;
     final tile = app.server['tile'] as String?, pictures = app.server['sat'] as String?, sat = wantSat && pictures != null;
     final credit = (sat ? app.server['satCredit'] : app.server['tileCredit']) as String? ?? '', deep = (app.server['satZoom'] as num? ?? 14).toInt();
     final hide = {widget.from?.short, widget.to?.short, if (widget.you != null) widget.you!.short};
@@ -171,9 +197,21 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
       children: [
         // Drawn from the app itself, so there is always a map, also before tiles load or without internet.
         if (base != null && !sat) _BaseLayer(base),
-        if (sat) TileLayer(key: const ValueKey('sat'), urlTemplate: pictures, userAgentPackageName: 'com.direktcab.app', maxNativeZoom: deep, maxZoom: 19) else if (tile != null) TileLayer(key: const ValueKey('road'), urlTemplate: tile, userAgentPackageName: 'com.direktcab.app', maxNativeZoom: 19, retinaMode: tile.contains('{r}') && RetinaMode.isHighDensity(context)),
+        if (sat) TileLayer(key: const ValueKey('sat'), urlTemplate: pictures, userAgentPackageName: 'com.direktcab.app', maxNativeZoom: deep, maxZoom: 19, retinaMode: pictures.contains('{r}') && RetinaMode.isHighDensity(context)) else if (tile != null) TileLayer(key: const ValueKey('road'), urlTemplate: tile, userAgentPackageName: 'com.direktcab.app', maxNativeZoom: 19, retinaMode: tile.contains('{r}') && RetinaMode.isHighDensity(context)),
         if (tile == null || sat) _TownNames(app.cities, hide: hide, light: sat),
         if (line.length > 1) PolylineLayer(polylines: [Polyline(points: line, strokeWidth: 5.5, color: sat ? C.yellow : C.ink, borderStrokeWidth: 3, borderColor: sat ? C.ink : C.white, strokeJoin: StrokeJoin.round, pattern: widget.route!.estimate ? StrokePattern.dashed(segments: const [12, 10]) : const StrokePattern.solid())]),
+        if (widget.spots.isNotEmpty)
+          MarkerLayer(
+            markers: [
+              for (final s in [...widget.spots.where((s) => s.id != widget.chosen), ...widget.spots.where((s) => s.id == widget.chosen)])
+                Marker(
+                  point: LatLng(s.lat, s.lng),
+                  width: s.id == widget.chosen ? 54 : 42,
+                  height: s.id == widget.chosen ? 54 : 42,
+                  child: Semantics(button: true, label: s.name, child: GestureDetector(onTap: s.onTap, child: DecoratedBox(decoration: BoxDecoration(color: spotColor(s.look), shape: BoxShape.circle, border: Border.all(color: s.id == widget.chosen ? C.ink : C.white, width: 3), boxShadow: const [BoxShadow(color: Color(0x59000000), blurRadius: 7, offset: Offset(0, 2))]), child: Icon(PhF.fuel, size: s.id == widget.chosen ? 28 : 21, color: C.white)))),
+                ),
+            ],
+          ),
         MarkerLayer(
           markers: [
             if (widget.you != null) _dot(LatLng(widget.you!.lat, widget.you!.lng)),
@@ -186,17 +224,28 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
         if (widget.car != null) _MovingCar(LatLng(widget.car!.lat, widget.car!.lng)),
       ],
     );
+    return _frame(map, cover, credit: credit, sat: sat, canSat: pictures != null);
+  }
+
+  Widget _googleMap(BuildContext context, bool sat, MapCover? cover) {
+    GoogleView view(double covered) => GoogleView(key: _google, map: widget, line: _line, all: _all, center: widget.center ?? (_local ? LatLng(widget.from!.lat, widget.from!.lng) : const LatLng(22.4, 77.5)), zoom: widget.center != null ? widget.zoom : _local ? 12 : 4.6, satellite: sat, covered: covered, me: _me, local: _local, onReady: () => _ready = true, onHand: () => _moved || !mounted ? null : setState(() => _moved = true));
+    // In steps, so that pulling the sheet does not move the map on every frame.
+    final map = cover == null ? view(widget.bottom) : ValueListenableBuilder(valueListenable: cover.part, builder: (_, p, _) => view((cover.hidden(p) / 40).round() * 40.0));
+    return _frame(map, cover, credit: '', sat: sat, canSat: true);
+  }
+
+  Widget _frame(Widget map, MapCover? cover, {required String credit, required bool sat, required bool canSat}) {
     Widget tools(double under) => Stack(
       children: [
-        if (credit.isNotEmpty) Positioned(left: 0, bottom: under, right: 74, child: Align(alignment: Alignment.bottomLeft, heightFactor: 1, child: Container(color: C.white.withValues(alpha: .8), padding: const EdgeInsets.fromLTRB(6, 3, 6, 1), child: Text(credit, maxLines: 3, style: TextStyle(fontSize: sat ? 10 : 11, height: 1.2))))),
+        if (credit.isNotEmpty) Positioned(left: 0, bottom: under, right: 74, child: Align(alignment: Alignment.bottomLeft, heightFactor: 1, child: MapCredit(credit, mark: context.app.server[sat ? 'satMark' : 'tileMark'] as String? ?? '', key: ValueKey(credit)))),
         if (widget.tools)
           Positioned(
             left: 12,
-            bottom: under + (credit.isEmpty ? 12 : sat ? 46 : 26),
+            bottom: under + (useGoogle ? 36 : credit.isEmpty ? 12 : 34),
             child: Row(
               children: [
-                if (pictures != null) FloatBtn(sat ? Ph.map : Ph.satellite, sat ? 'Show the road map' : 'Show satellite pictures', () => RideMap.satellite.value = !sat),
-                if (widget.car != null) ...[const Gap(8), FloatBtn(Ph.taxi, 'Show the car', () => glide(LatLng(widget.car!.lat, widget.car!.lng), math.max(_map.camera.zoom, 13)))],
+                if (canSat) FloatBtn(sat ? Ph.map : Ph.satellite, sat ? 'Show the road map' : 'Show satellite pictures', () => RideMap.satellite.value = !sat),
+                if (widget.car != null) ...[const Gap(8), FloatBtn(Ph.taxi, 'Show the car', () => glide(LatLng(widget.car!.lat, widget.car!.lng), math.max(_level, 13)))],
                 if (widget.person != null) ...[const Gap(8), FloatBtn(Ph.account, 'Show the customer', () => glide(LatLng(widget.person!.lat, widget.person!.lng), 16))],
                 if (_moved && widget.onStill == null) ...[const Gap(8), FloatBtn(Ph.route, 'Show the whole route', _again)],
               ],
@@ -222,6 +271,55 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
     if (!widget.round) return all;
     return ClipRRect(borderRadius: BorderRadius.circular(14), child: SizedBox(height: widget.height, child: all));
   }
+}
+
+/// Who made the map data. The licence asks for it, so it shows for five seconds and then folds into a small sign that opens it again.
+class MapCredit extends StatefulWidget {
+  const MapCredit(this.text, {super.key, this.mark = ''});
+
+  /// [mark] is the name of the map service. It has to stay on the map.
+  final String text, mark;
+  @override
+  State<MapCredit> createState() => _MapCreditState();
+}
+
+class _MapCreditState extends State<MapCredit> {
+  bool _open = true;
+  Timer? _timer;
+  void _later() => _timer = Timer(const Duration(seconds: 5), () => mounted ? setState(() => _open = false) : null);
+
+  @override
+  void initState() {
+    super.initState();
+    _later();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _open
+      ? Container(color: C.white.withValues(alpha: .8), padding: const EdgeInsets.fromLTRB(6, 3, 6, 1), child: Text(widget.text, maxLines: 3, style: const TextStyle(fontSize: 10, height: 1.2)))
+      : Semantics(
+          button: true,
+          label: 'About the map data',
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              setState(() => _open = true);
+              _later();
+            },
+            child: widget.mark.isEmpty
+                ? const SizedBox(width: 40, height: 32, child: Align(alignment: Alignment(-.5, .4), child: Icon(Ph.info, size: 17, color: Color(0xB3000000))))
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 12, 5),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [Text(widget.mark, style: const TextStyle(fontSize: 13, height: 1.3, fontWeight: FontWeight.w700, color: C.ink, shadows: [Shadow(color: C.white, blurRadius: 4), Shadow(color: C.white, blurRadius: 2)])), const Gap(4), const Icon(Ph.info, size: 15, color: Color(0xB3000000))]),
+                  ),
+          ),
+        );
 }
 
 class _ZoomPill extends StatelessWidget {

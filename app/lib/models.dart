@@ -339,11 +339,12 @@ class Settings {
       supportPhone = j['supportPhone'] as String? ?? '',
       calls = j['calls'] != false,
       requests = j['requests'] != false,
+      cng = j['cng'] != false,
       announcement = j['announcement'] as String? ?? '',
       onlinePay = j['onlinePay'] == true;
   final int planPrice, planDays, trialDays, freeCancelHours, cancelFee;
   final String businessUpi, supportPhone, announcement;
-  final bool onlinePay, calls, requests;
+  final bool onlinePay, calls, requests, cng;
 }
 
 class Me {

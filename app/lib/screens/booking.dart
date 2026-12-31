@@ -7,6 +7,7 @@ import '../ride_map.dart';
 import '../tracking.dart';
 import '../ui.dart';
 import 'chat.dart';
+import 'cng.dart';
 import 'customer.dart';
 import 'places.dart' show myPlace;
 import 'requests.dart' show PostRequestPage;
@@ -92,9 +93,9 @@ class _BookingPageState extends State<BookingPage> {
         FloatBtn(Ph.back, 'Back', () => context.close()),
         const Spacer(),
         if (driver && b.active)
-          FloatBtn(Ph.navigate, 'Navigate in Google Maps', () => openMaps(context, mapsRoute(b.status == 'live' ? b.drop : b.pickup)), text: b.status == 'live' ? 'Navigate to drop' : 'Navigate to pickup')
+          FloatBtn(Ph.navigate, 'Navigate in Google Maps', () => openMaps(context, mapsRoute(context.read, b.status == 'live' ? b.drop : b.pickup)), text: b.status == 'live' ? 'Navigate to drop' : 'Navigate to pickup')
         else
-          FloatBtn(Ph.map, 'Open in Google Maps', () => openMaps(context, b.active && b.position != null ? mapsPoint(b.position!.lat, b.position!.lng) : mapsRoute(b.drop, from: b.pickup)), text: b.active && b.position != null ? 'Car in Google Maps' : 'Google Maps'),
+          FloatBtn(Ph.map, 'Open in Google Maps', () => openMaps(context, b.active && b.position != null ? mapsPoint(b.position!.lat, b.position!.lng) : mapsRoute(context.read, b.drop, from: b.pickup)), text: b.active && b.position != null ? 'Car in Google Maps' : 'Google Maps'),
       ],
       footer: _footer(context, b, myTurn),
       children: [
@@ -145,6 +146,7 @@ class _BookingPageState extends State<BookingPage> {
           ],
         ),
         if (customer && b.driver.team && phone != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text('The phone number is our team. We connect you with ${b.driver.firstName}.', style: T.muted)),
+        if (b.active && driver && (app.me?.settings.cng ?? true)) Padding(padding: const EdgeInsets.only(top: 14), child: Line(Ph.fuel, 'CNG pumps on this road', () => context.open<void>(CngPage(bookingId: b.id, from: b.pickup, to: b.drop)), text: 'Gas and line, told by other drivers')),
         if (b.active && driver) Padding(padding: const EdgeInsets.only(top: 18), child: _LocationBox(b)),
         if (_spotNow(b)) Padding(padding: const EdgeInsets.only(top: 18), child: _SpotBox(b)),
         if (b.passenger != null) Padding(padding: const EdgeInsets.only(top: 18), child: Line(Ph.family, b.passenger!.name, driver && b.passenger!.phone.isNotEmpty ? () => callPhone(context, b.passenger!.phone) : null, text: 'Is travelling, ${b.passenger!.phone}', end: driver ? const Icon(Ph.phone, size: 22) : null)),

@@ -33,18 +33,50 @@ Values you need:
 | `DB_PASSWORD`, `SECRET`, `TURN_SECRET` | Three different long random texts. Make each one with `openssl rand -hex 32`. Never change `SECRET` later. |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Your admin login. Use a password of 10 or more characters that you use nowhere else. |
 | `RESEND_KEY`, `MAIL_FROM` | Optional: password codes by email, from resend.com. Without it, you give the code from Admin > Customers. |
-| `OLA_MAPS_KEY` | Address search and road routes, from maps.olakrutrim.com |
-| `TILE_URL`, `TILE_CREDIT` | Map pictures from a paid tile service |
+| `OLA_MAPS_KEY` | Map pictures, address search and road routes by Ola Maps, from maps.olakrutrim.com. The key stays on the server. |
+| `OLA_MONTHLY_LIMIT` | Calls of each kind in a month before the server goes back to the free map. Standard: 90000, because Ola gives 100,000 free. |
+| `OLA_STYLE` | Look of the Ola map. Standard: `default-light-standard` |
+| `TILE_URL`, `TILE_CREDIT` | Map pictures from another tile service. Used instead of Ola. |
 | `SAT_URL`, `SAT_CREDIT`, `SAT_ZOOM` | Satellite pictures from a paid service, its credit line and its deepest zoom, like 20 |
 | `FCM_SERVICE_ACCOUNT` | Optional: messages when the app is closed (Firebase) |
 | `RAZORPAY_...` | Optional: drivers pay the plan online. Webhook address: `https://direktcab.in/hooks/razorpay`, event `payment_link.paid` |
 
 Without `SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` and an https address the server does not start in real mode. This is on purpose.
 
+### Google Maps inside the app (free on Android)
+
+Google lists the Maps SDK with unlimited free use for India. It still asks for a billing account with a card.
+
+1. console.cloud.google.com: new project, turn on billing, then turn on only "Maps SDK for Android".
+2. Credentials, Create API key. Limit it: Application restriction "Android apps" with the package `com.direktcab.app` and the SHA-1 that GitHub Actions prints in the build summary; API restriction "Maps SDK for Android".
+3. GitHub, repository Settings, Secrets and variables, Actions, Secrets: `GOOGLE_MAPS_KEY`. Run the build again.
+
+With the key every map in the Android app is Google Maps, with satellite pictures down to single houses. Without it the app uses OpenStreetMap. Search and routes stay as they are.
+
+### Maps in the admin
+
+Admin, Maps: add a key for Ola Maps, Google Maps or another map service, test it, and choose which map the app shows and who does address search and road routes. Each key is tested before it is saved, stored encrypted with `SECRET`, and never sent to the app or shown again. No new app is needed. Set a monthly limit for each service: after it, and when a service fails, the free map is used by itself.
+
+For Google the server needs a key with "Map Tiles API" (India: 700,000 pictures a month free, December 2026). It also gives sharp satellite pictures. Search and routes are not offered by Google here, because its terms do not let us keep routes in the database.
+
+You can also set the Ola key in `.env`, as below. A key from the admin wins.
+
+### Ola Maps in .env
+
+1. maps.olakrutrim.com, Credentials, New credential. Copy the API key. Leave "Allowed domains" empty, because the server asks and not a website.
+2. On the server put `OLA_MAPS_KEY=` and the key into `.env`, then `docker compose up -d`.
+3. Admin, Maps shows if the key works and how many calls are used.
+
+No new app is needed. When Ola does not answer, or the monthly limit is reached, the server uses OpenStreetMap by itself. The words "Ola Maps" stay on the map, because the terms of Ola ask for it.
+
+### CNG pumps
+
+The server takes all pumps with CNG in India from OpenStreetMap once a week and tries again every 10 minutes when that service is busy. `OVERPASS_URL=off` turns it off. Drivers tell each other about gas, line and price, and add missing pumps. The admin checks new and reported pumps under CNG pumps.
+
 ### What the admin controls
 
 - One driver: price, plan on or off, end date, payments, who sees the number, calendar, car details, papers, block, delete.
-- The whole app: driver number (after booking, always, or the DirektCab number), calendar, calls, requests, new accounts, a message on the home screen.
+- The whole app: driver number (after booking, always, or the DirektCab number), calendar, calls, requests, CNG pumps, new accounts, a message on the home screen.
 - Aadhaar: drivers add a masked copy (first 8 digits hidden) and agree to it. After checking, use "Checked, delete copy". Ask a lawyer about the rules for keeping identity papers.
 - Every change is written down under Activity.
 

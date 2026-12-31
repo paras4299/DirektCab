@@ -82,9 +82,9 @@ export function createControl({ fail, str, int, mobile, email, dateOr, place, up
       for (const x of [b.customer_id, b.driver_id]) await notify(c, x, `DirektCab cancelled this booking: ${reason}`, link({ id: b.id })); await log(c, u, 'Cancelled booking', `${b.pickup_name} to ${b.drop_name}`, reason); return {};
     },
     async 'admin.switches'(c, q, u) {
-      const s = await settings(c), b = (k) => q[k] === undefined ? s[k] : !!q[k], v = { calendar: b('calendar'), calls: b('calls'), requests: b('requests'), signup: b('signup'), phoneMode: mode(q.phoneMode, s.phoneMode), announcement: q.announcement === undefined ? s.announcement : String(q.announcement).trim().slice(0, 200) };
+      const s = await settings(c), b = (k) => q[k] === undefined ? s[k] : !!q[k], v = { calendar: b('calendar'), calls: b('calls'), requests: b('requests'), signup: b('signup'), cng: b('cng'), phoneMode: mode(q.phoneMode, s.phoneMode), announcement: q.announcement === undefined ? s.announcement : String(q.announcement).trim().slice(0, 200) };
       if (v.phoneMode === 'team' && !s.supportPhone) fail(400, 'Save your support phone first. Customers see that number instead.');
-      await c.q('update settings set calendar=$1, calls=$2, requests=$3, signup=$4, phone_mode=$5, announcement=$6 where id=1', [v.calendar, v.calls, v.requests, v.signup, v.phoneMode, v.announcement]);
+      await c.q('update settings set calendar=$1, calls=$2, requests=$3, signup=$4, phone_mode=$5, announcement=$6, cng=$7 where id=1', [v.calendar, v.calls, v.requests, v.signup, v.phoneMode, v.announcement, v.cng]);
       const d = Object.keys(v).filter(k => v[k] !== s[k]); if (d.length) await log(c, u, 'Changed app switches', null, d.map(k => `${k}: ${v[k] === true ? 'on' : v[k] === false ? 'off' : v[k] || 'empty'}`).join(', ')); return settings(c);
     },
     async 'admin.log'(c) { return c.q('select l.id, l.action, l.target, l.detail, l.at, u.name admin from admin_log l join users u on u.id=l.admin order by l.at desc limit 200'); },

@@ -16,7 +16,17 @@ export function project(p, pts) {
   }
   return { ...best, total: run };
 }
-export function thin(pts, max = 400) { if (pts.length <= max) return pts; const s = (pts.length - 1) / (max - 1); return Array.from({ length: max }, (_, i) => pts[Math.round(i * s)]); }
+/** Leaves out points that do not change the shape of the road. A long road gets a little coarser, never jagged. */
+export function thin(pts, max = 700) {
+  if (pts.length <= 2) return pts; const cos = Math.cos(pts[0][0] * Math.PI / 180);
+  for (let tol = .00012; ; tol *= 1.6) {
+    const keep = new Uint8Array(pts.length), todo = [[0, pts.length - 1]]; keep[0] = keep[pts.length - 1] = 1; let n = 2;
+    while (todo.length) { const [a, b] = todo.pop(), ax = pts[a][1] * cos, ay = pts[a][0], dx = pts[b][1] * cos - ax, dy = pts[b][0] - ay, len = dx * dx + dy * dy; let far = 0, at = 0;
+      for (let i = a + 1; i < b; i++) { const px = pts[i][1] * cos - ax, py = pts[i][0] - ay, t = len ? Math.max(0, Math.min(1, (px * dx + py * dy) / len)) : 0, d = Math.hypot(px - t * dx, py - t * dy); if (d > far) { far = d; at = i; } }
+      if (far > tol) { keep[at] = 1; n++; todo.push([a, at], [at, b]); } }
+    if (n <= max) return pts.filter((_, i) => keep[i]);
+  }
+}
 /** Does a driver's trip pass near both places, in the right direction? Part of a route costs less, never below half. */
 export function match(trip, pickup, drop, detour) {
   const pts = trip.route.pts, a = project([pickup.lat, pickup.lng], pts), b = project([drop.lat, drop.lng], pts);

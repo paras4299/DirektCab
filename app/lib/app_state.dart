@@ -95,6 +95,7 @@ class AppState extends ChangeNotifier {
     }
     try {
       server = await backend.config();
+      Config.map = server['map'] as String? ?? '';
       if (((server['minBuild'] as num?) ?? 0) > Config.build) {
         stage = Stage.update;
       } else if (!backend.signedIn) {
@@ -263,6 +264,13 @@ class AppState extends ChangeNotifier {
     double rank(Place c) => c.name.toLowerCase() == q ? -1 : (big[c] ?? 400) / 400 + (near == null ? 0 : ((c.lat - near.lat).abs() + (c.lng - near.lng).abs()).clamp(0, 6) / 6);
     starts.sort((a, b) => rank(a).compareTo(rank(b)));
     return [...starts, ...inside].take(max).toList();
+  }
+
+  /// How Google Maps finds this place for sure: 'Kutiyana, Gujarat, India' for a town, the exact point for all else.
+  String mapsName(Place p) {
+    final same = cities.where((c) => c.name.toLowerCase() == p.short.toLowerCase()), here = same.where((c) => (c.lat - p.lat).abs() < .012 && (c.lng - p.lng).abs() < .012).firstOrNull;
+    // Two towns of one name in one state would be a guess.
+    return here == null || same.where((c) => c.state == here.state).length > 1 ? '${p.lat.toStringAsFixed(6)},${p.lng.toStringAsFixed(6)}' : '${here.name}, ${here.state}, India';
   }
 
   Future<Place> nameOf(double lat, double lng) async {

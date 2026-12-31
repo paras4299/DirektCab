@@ -86,7 +86,8 @@ Future<void> shareText(BuildContext c, String text) async {
 Uri mapsPoint(double lat, double lng) => Uri.parse('https://www.google.com/maps/search/?api=1&query=$lat,$lng');
 
 /// Google Maps with the way to a place, or the whole route when [from] is given.
-Uri mapsRoute(Place to, {Place? from}) => Uri.parse('https://www.google.com/maps/dir/?api=1${from == null ? '&dir_action=navigate' : '&origin=${from.lat},${from.lng}'}&destination=${to.lat},${to.lng}&travelmode=driving');
+/// A town goes by its name, because Google names a bare point after the nearest shop. A street or a pin goes by its exact point.
+Uri mapsRoute(AppState app, Place to, {Place? from}) => Uri.https('www.google.com', '/maps/dir/', {'api': '1', if (from != null) 'origin': app.mapsName(from), 'destination': app.mapsName(to), 'travelmode': 'driving', if (from == null) 'dir_action': 'navigate'});
 Future<void> openMaps(BuildContext c, Uri uri) => openUri(c, uri, 'Google Maps could not open on this device.');
 
 /* ---------- buttons ---------- */
@@ -568,12 +569,12 @@ class Choice<V> extends StatelessWidget {
 }
 
 class Field extends StatelessWidget {
-  const Field(this.label, this.controller, {super.key, this.hint, this.number = false, this.phone = false, this.max, this.lines = 1, this.caps = TextCapitalization.none, this.check, this.style, this.autofocus = false, this.onDone, this.autofill, this.prefix, this.secret = false, this.email = false, this.end});
+  const Field(this.label, this.controller, {super.key, this.hint, this.number = false, this.decimal = false, this.phone = false, this.max, this.lines = 1, this.caps = TextCapitalization.none, this.check, this.style, this.autofocus = false, this.onDone, this.autofill, this.prefix, this.secret = false, this.email = false, this.end});
   final String label;
   final TextEditingController controller;
   final String? hint, prefix;
   final Widget? end;
-  final bool number, phone, autofocus, secret, email;
+  final bool number, decimal, phone, autofocus, secret, email;
   final int? max;
   final int lines;
   final TextCapitalization caps;
@@ -596,9 +597,9 @@ class Field extends StatelessWidget {
           maxLines: lines,
           maxLength: max,
           obscureText: secret,
-          keyboardType: email ? TextInputType.emailAddress : phone ? TextInputType.phone : number ? TextInputType.number : lines > 1 ? TextInputType.multiline : TextInputType.text,
+          keyboardType: email ? TextInputType.emailAddress : phone ? TextInputType.phone : decimal ? const TextInputType.numberWithOptions(decimal: true) : number ? TextInputType.number : lines > 1 ? TextInputType.multiline : TextInputType.text,
           textInputAction: lines > 1 ? null : TextInputAction.done,
-          inputFormatters: [if (number) FilteringTextInputFormatter.digitsOnly, if (phone) FilteringTextInputFormatter.allow(RegExp(r'[\d+ ]'))],
+          inputFormatters: [if (number) FilteringTextInputFormatter.digitsOnly, if (decimal) FilteringTextInputFormatter.allow(RegExp(r'[\d.]')), if (phone) FilteringTextInputFormatter.allow(RegExp(r'[\d+ ]'))],
           textCapitalization: caps,
           autocorrect: false,
           style: style ?? const TextStyle(fontSize: 18),

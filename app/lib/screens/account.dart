@@ -183,7 +183,7 @@ class LegalPage extends StatelessWidget {
       const Text('How DirektCab works', style: T.title),
       const Text('DirektCab connects customers with independent drivers. The driver provides the ride. Before you book, you see the fare and what it covers.'),
       const Text('Your data', style: T.title),
-      const Text('We store your mobile number, name, trips and messages to run the service. Driver documents, with a masked Aadhaar card, are used only for checking and are never shown to customers. A driver is located only during a booking. A customer is located only after saying yes, in the last 3 hours before pickup. Only the latest position is stored.'),
+      const Text('We store your mobile number, name, trips and messages to run the service. Maps, roads and part of the CNG pumps use data by OpenStreetMap contributors. Driver documents, with a masked Aadhaar card, are used only for checking and are never shown to customers. A driver is located only during a booking. A customer is located only after saying yes, in the last 3 hours before pickup. Only the latest position is stored.'),
       const Text('After a ride is booked, each side can call the other. DirektCab decides if a customer sees the driver\'s own number or the number of our team.'),
       const Text('You can delete your account in Account. This removes your number, name, documents and messages.'),
       Lines([

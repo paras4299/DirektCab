@@ -1,0 +1,35 @@
+# The whole service on one server: database, app server, https and a daily backup.
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment: { POSTGRES_USER: direktcab, POSTGRES_DB: direktcab, POSTGRES_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in .env}" }
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U direktcab"], interval: 5s, retries: 20 }
+  server:
+    build: ./server
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    env_file: .env
+    environment: { DATABASE_URL: "postgres://direktcab:${DB_PASSWORD}@db:5432/direktcab", PUBLIC_URL: "https://${DOMAIN:?Set DOMAIN in .env}", TRUST_PROXY: "1", PORT: "3000" }
+  web:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [server]
+    ports: ["80:80", "443:443"]
+    command: caddy reverse-proxy --from ${DOMAIN} --to server:3000
+    volumes: ["caddy:/data"]
+  # Carries the voice of a call when the two phones cannot reach each other directly.
+  relay:
+    image: coturn/coturn:4.6
+    restart: unless-stopped
+    network_mode: host
+    command: ["--use-auth-secret", "--static-auth-secret=${TURN_SECRET:?Set TURN_SECRET in .env}", "--realm=${DOMAIN}", "--external-ip=$$(detect-external-ip)", "--listening-port=3478", "--min-port=49160", "--max-port=49360", "--fingerprint", "--no-cli", "--no-tls", "--no-dtls", "--no-multicast-peers", "--user-quota=12", "--total-quota=400", "--denied-peer-ip=10.0.0.0-10.255.255.255", "--denied-peer-ip=172.16.0.0-172.31.255.255", "--denied-peer-ip=192.168.0.0-192.168.255.255", "--denied-peer-ip=127.0.0.0-127.255.255.255", "--denied-peer-ip=169.254.0.0-169.254.255.255", "--log-file=stdout"]
+  backup:
+    image: postgres:17
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment: { PGPASSWORD: "${DB_PASSWORD}" }
+    volumes: ["./backups:/backups"]
+    entrypoint: ["/bin/sh", "-c", "while true; do pg_dump -h db -U direktcab -Fc direktcab > /backups/direktcab-$$(date +%F).dump; find /backups -name '*.dump' -mtime +14 -delete; sleep 86400; done"]
+volumes: { db: {}, caddy: {} }

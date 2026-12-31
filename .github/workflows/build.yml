@@ -1,0 +1,61 @@
+name: DirektCab
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: dc_test }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    defaults: { run: { working-directory: server } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm test
+        env: { TEST_DATABASE_URL: "postgres://postgres:test@localhost:5432/dc_test" }
+  android:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: app } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: 3.50.4, channel: stable, cache: true }
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+      # Repository settings > Secrets and variables > Actions > Variables: API_URL, and the FIREBASE_ values if you use push.
+      - name: Write app settings
+        run: |
+          jq -n --arg u "${API_URL:-https://direktcab.in}" --arg n "$GITHUB_RUN_NUMBER" --arg k "$FK" --arg a "$FA" --arg s "$FS" --arg p "$FP" \
+            '{API_URL:$u,BUILD:($n|tonumber),FIREBASE_API_KEY:$k,FIREBASE_APP_ID:$a,FIREBASE_SENDER_ID:$s,FIREBASE_PROJECT_ID:$p}' > config.json
+        env:
+          API_URL: ${{ vars.API_URL }}
+          FK: ${{ vars.FIREBASE_API_KEY }}
+          FA: ${{ vars.FIREBASE_APP_ID }}
+          FS: ${{ vars.FIREBASE_SENDER_ID }}
+          FP: ${{ vars.FIREBASE_PROJECT_ID }}
+      # Secrets KEYSTORE_BASE64 and KEYSTORE_PASSWORD sign the app for the Play Store.
+      - name: Add the signing key
+        run: |
+          if [ -z "$KEYSTORE" ]; then echo "No key yet: using the test key"; exit 0; fi
+          echo "$KEYSTORE" | base64 -d > android/upload.jks
+          printf 'storeFile=upload.jks\nstorePassword=%s\nkeyAlias=upload\nkeyPassword=%s\n' "$PASS" "$PASS" > android/key.properties
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
+          PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+      - run: flutter build apk --release --build-number=${{ github.run_number }} --dart-define-from-file=config.json
+      - run: flutter build appbundle --release --build-number=${{ github.run_number }} --dart-define-from-file=config.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DirektCab-Android
+          path: |
+            app/build/app/outputs/flutter-apk/app-release.apk
+            app/build/app/outputs/bundle/release/app-release.aab

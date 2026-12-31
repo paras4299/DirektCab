@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Test builds may talk to a server on your own computer without https. Release builds may not. -->
+    <application android:usesCleartextTraffic="true"/>
+</manifest>

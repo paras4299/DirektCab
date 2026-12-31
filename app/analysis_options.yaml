@@ -1,0 +1,12 @@
+analyzer:
+  language:
+    strict-casts: true
+    strict-raw-types: true
+linter:
+  rules:
+    - avoid_print
+    - cancel_subscriptions
+    - unawaited_futures
+    - use_build_context_synchronously
+    - unnecessary_import
+    - prefer_const_constructors

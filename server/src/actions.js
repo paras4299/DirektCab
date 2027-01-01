@@ -494,8 +494,10 @@ export function createActions({ db, maps, hash, passwords, mail, push, payments,
 
     /* ---------- maps ---------- */
     /** While typing. No answer is not an error: the app always has its own list of towns. */
-    async suggest(_c, q, u) { await limit('sug' + u.id, 300, HOUR); const t = str(q.q, 'a place', 3, 100); try { return await maps.suggest?.(t) ?? []; } catch (e) { console.error('suggest:', e.message); return []; } },
-    async places(_c, q, u) { await limit('geo' + u.id, 150, HOUR); try { return await maps.places(str(q.q, 'a place', 3, 100)); } catch (e) { if (e instanceof AppError) throw e; console.error('places:', e.message); fail(503, 'Address search is not available right now. Choose a city or use the map.'); } },
+    async suggest(_c, q, u) { await limit('sug' + u.id, 300, HOUR); const t = str(q.q, 'a place', 3, 100), near = Number(q.lat) > 5 && Number(q.lng) > 60 ? { lat: Number(Number(q.lat).toFixed(2)), lng: Number(Number(q.lng).toFixed(2)) } : null; try { return (q.v === 2 && await maps.google?.(t, near)) || (await maps.suggest?.(t) ?? []); } catch (e) { console.error('suggest:', e.message); return []; } },
+    async places(_c, q, u) { await limit('geo' + u.id, 150, HOUR); try { const t = str(q.q, 'a place', 3, 100); return (q.v === 2 && await maps.google?.(t)) || await maps.places(t); } catch (e) { if (e instanceof AppError) throw e; console.error('places:', e.message); fail(503, 'Address search is not available right now. Choose a city or use the map.'); } },
+    /** Where a suggestion of Google is. Only asked for the one that was chosen. */
+    async 'place.pick'(_c, q, u) { await limit('geo' + u.id, 150, HOUR); const pid = String(q.pid || ''), at = /^[\w-]{10,300}$/.test(pid) ? await maps.placeOf?.(pid) : null; if (!at) fail(409, 'This place did not open. Choose it on the map.'); return { ...place({ ...at, name: q.name }, 'a place') }; },
     async reverse(_c, q, u) { await limit('geo' + u.id, 150, HOUR); const lat = Number(q.lat), lng = Number(q.lng); if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) fail(400, 'Bad location.'); return { name: await maps.reverse(lat, lng).catch(() => null) }; },
 
     /* ---------- admin ---------- */
@@ -570,7 +572,7 @@ export function createActions({ db, maps, hash, passwords, mail, push, payments,
   const calls = createCalls({ settings, fail, id, limit, changed, notify, push, turn, DRV, ACTIVE }); Object.assign(A, calls.A);
   const PUBLIC = new Set(['call.decline', 'auth.signup', 'auth.login', 'auth.forgot', 'auth.reset', 'shared']);
   // These talk to outside services or must keep their counters, so they manage their own transactions.
-  const OUTSIDE = new Set(['auth.signup', 'auth.login', 'auth.forgot', 'auth.reset', 'me.password', 'request.post', 'trip.post', 'booking.start', 'places', 'suggest', 'cng.near', 'cng.route', 'admin.cng.import', 'admin.maps', 'admin.maps.test', 'admin.maps.save', 'admin.maps.pick', 'admin.maps.remove', 'reverse', 'plan.online', 'fare.check']);
+  const OUTSIDE = new Set(['auth.signup', 'auth.login', 'auth.forgot', 'auth.reset', 'me.password', 'request.post', 'trip.post', 'booking.start', 'places', 'suggest', 'place.pick', 'cng.near', 'cng.route', 'admin.cng.import', 'admin.maps', 'admin.maps.test', 'admin.maps.save', 'admin.maps.pick', 'admin.maps.remove', 'reverse', 'plan.online', 'fare.check']);
   const publicFile = async fid => !!await db.one("select 1 from drivers where photo=$1 and status='approved' union all select 1 from car_photos p join drivers d on d.id=p.driver_id where p.file=$1 and d.status='approved' union all select 1 from cng_logos where file=$1", [fid]);
   return {
     publicFile,

@@ -61,10 +61,26 @@ mixin PlaceSearch<W extends StatefulWidget> on State<W> {
     if (typed.length > 2) _timer = Timer(const Duration(milliseconds: 350), _suggest);
   }
 
+  /// Places near the start that is already chosen come first.
+  Json? _near() {
+    final p = context.read.from;
+    return p == null ? null : {'lat': p.lat, 'lng': p.lng};
+  }
+
+  /// The point of a suggestion. Google gives it only for the one that was chosen.
+  Future<Place?> resolve(Place p) async {
+    if (p.pid == null) return p;
+    Place? r;
+    await context.attempt(() async => r = Place.of(obj(await context.read.backend.call('place.pick', {'pid': p.pid, 'name': p.name}))));
+    return r;
+  }
+
+  bool get byGoogle => hits.any((p) => p.pid != null);
+
   Future<void> _suggest() async {
     final q = typed, turn = ++_turn;
     try {
-      final l = listOf(await context.read.backend.call('suggest', {'q': q}), Place.of);
+      final l = listOf(await context.read.backend.call('suggest', {'q': q, 'v': 2, ...?_near()}), Place.of);
       if (mounted && turn == _turn) setState(() => more = l);
     } catch (_) {
       // The list of towns is still there.
@@ -76,7 +92,7 @@ mixin PlaceSearch<W extends StatefulWidget> on State<W> {
     if (q.length < 3) return context.read.say('Type at least 3 letters.', error: true);
     setState(() => searching = true);
     List<Place>? r;
-    await context.attempt(() async => r = listOf(await context.read.backend.call('places', {'q': q}), Place.of));
+    await context.attempt(() async => r = listOf(await context.read.backend.call('places', {'q': q, 'v': 2}), Place.of));
     if (!mounted || turn != _turn) return;
     setState(() {
       searching = false;
@@ -88,7 +104,7 @@ mixin PlaceSearch<W extends StatefulWidget> on State<W> {
   List<Place> get hits {
     if (found != null) return found!;
     final l = towns(), seen = {for (final p in l) p.short.toLowerCase()};
-    return [...l, for (final p in more) if (seen.add(p.name.toLowerCase()) && !l.any((t) => t.short.toLowerCase() == p.short.toLowerCase() && (t.lat - p.lat).abs() < .1 && (t.lng - p.lng).abs() < .1)) p];
+    return [...l, for (final p in more) if (seen.add(p.name.toLowerCase()) && !l.any((t) => t.short.toLowerCase() == p.short.toLowerCase() && (p.pid != null ? p.name.toLowerCase().contains((t.state ?? '-').toLowerCase()) && p.name.split(',').length < 3 : (t.lat - p.lat).abs() < .1 && (t.lng - p.lng).abs() < .1))) p];
   }
 }
 
@@ -101,6 +117,13 @@ class _Hit extends StatelessWidget {
     final rest = p.name.split(',').skip(1).join(',').trim();
     return Line(Ph.pin, p.short, onTap, text: rest.isNotEmpty ? rest : p.state == p.name ? null : p.state, end: const SizedBox());
   }
+}
+
+/// Google asks for its name next to its suggestions.
+class _ByGoogle extends StatelessWidget {
+  const _ByGoogle();
+  @override
+  Widget build(BuildContext context) => const Padding(padding: EdgeInsets.only(top: 12), child: Text('Google Maps', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF5E5E5E))));
 }
 
 class PlacePage extends StatefulWidget {
@@ -119,6 +142,11 @@ class _PlacePageState extends State<PlacePage> with PlaceSearch {
     if (!mounted) return;
     setState(() => _locating = false);
     if (p != null) context.close(p);
+  }
+
+  Future<void> _take(Place p) async {
+    final r = await resolve(p);
+    if (r != null && mounted) context.close(r);
   }
 
   Future<void> _onMap([Place? at]) async {
@@ -149,9 +177,10 @@ class _PlacePageState extends State<PlacePage> with PlaceSearch {
             if (!searching && l.isEmpty) Empty(typed.length < 3 && found == null ? 'Type at least 3 letters' : 'Nothing found', 'Try a nearby town, or choose the place on the map.', button: 'Choose on the map', onTap: _onMap),
             if (!searching)
               Lines([
-                for (final p in l) _Hit(p, () => context.close(p)),
+                for (final p in l) _Hit(p, () => _take(p)),
                 if (typed.length > 2 && found == null) Line(Ph.search, 'Search all of India for "$typed"', searchAll),
               ]),
+            if (!searching && byGoogle) const _ByGoogle(),
           ],
         ),
       ),
@@ -221,8 +250,10 @@ class _PinPageState extends State<PinPage> with PlaceSearch {
     });
   }
 
-  void _choose(Place p) {
+  Future<void> _choose(Place hit) async {
     _focus.unfocus();
+    final p = await resolve(hit);
+    if (p == null || !mounted) return;
     text.text = p.short;
     _asked++;
     _name?.cancel();

@@ -13,7 +13,7 @@ import 'tracking.dart';
 import 'ui.dart';
 
 /// A place on the map that can be tapped, like a CNG pump.
-enum SpotLook { good, bad, unknown }
+enum SpotLook { good, bad, unknown, maybe }
 
 class MapSpot {
   const MapSpot(this.id, this.lat, this.lng, this.look, this.name, this.onTap, [this.company = Company.none]);
@@ -24,7 +24,7 @@ class MapSpot {
   final VoidCallback onTap;
 }
 
-Color spotColor(SpotLook l) => switch (l) { SpotLook.good => C.good, SpotLook.bad => C.bad, SpotLook.unknown => const Color(0xFF4A4A4A) };
+Color spotColor(SpotLook l) => switch (l) { SpotLook.good => C.good, SpotLook.bad => C.bad, SpotLook.unknown => const Color(0xFF4A4A4A), SpotLook.maybe => const Color(0xFFB0B5BA) };
 
 /// A pin with the sign of the company. Its colour says if there is gas, its tip stands on the pump.
 class PumpPin extends CustomPainter {

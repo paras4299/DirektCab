@@ -171,7 +171,7 @@ class _PumpPageState extends State<PumpPage> {
   @override
   Widget build(BuildContext context) {
     final app = context.app, reviews = [for (final r in _info?['reviews'] as List? ?? const []) obj(r)], count = (_info?['count'] as num? ?? p.reviews).toInt(), stars = (_info?['stars'] as num?)?.toDouble() ?? p.stars, prices = [for (final r in _info?['prices'] as List? ?? const []) obj(r)];
-    final soft = switch (p.look) { SpotLook.good => C.goodSoft, SpotLook.bad => C.badSoft, SpotLook.unknown => const Color(0xFFE9EDF0) };
+    final soft = switch (p.look) { SpotLook.good => C.goodSoft, SpotLook.bad => C.badSoft, SpotLook.unknown => const Color(0xFFE9EDF0), SpotLook.maybe => const Color(0xFFFFF1CC) };
     return Screen(
       onRefresh: _load,
       gap: 20,

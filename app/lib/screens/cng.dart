@@ -17,7 +17,8 @@ class Pump {
   /// The same pump with newer words of drivers. Name, place and distance stay as they were.
   factory Pump.fresh(Pump p, Json j) => Pump.of({...j, 'id': p.id, 'name': p.name, 'address': p.address, 'hours': p.hours, 'lat': p.lat, 'lng': p.lng, 'km': p.km, 'along': p.along, 'off': p.off, 'company': p.company.key});
   Pump.of(Json j)
-    : company = Company.of(j['company'] as String? ?? ''),
+    : maybe = j['maybe'] == true,
+      company = Company.of(j['company'] as String? ?? ''),
       stars = (j['stars'] as num?)?.toDouble(),
       reviews = (j['reviews'] as num? ?? 0).toInt(),
       id = j['id'] as String,
@@ -36,6 +37,8 @@ class Pump {
       price = ((j['price'] as Map?)?['rs'] as num?)?.toDouble(),
       priceAt = _at((j['price'] as Map?)?['at']);
   static DateTime? _at(dynamic v) => v == null ? null : DateTime.fromMillisecondsSinceEpoch((v as num).toInt());
+  /// A petrol pump that Google shows for CNG, but nobody has said yet that it has CNG.
+  final bool maybe;
   final Company company;
   final double? stars;
   final int reviews;
@@ -47,7 +50,7 @@ class Pump {
   final String? by;
   final DateTime? saidAt, priceAt;
 
-  SpotLook get look => gas == null ? SpotLook.unknown : gas! ? SpotLook.good : SpotLook.bad;
+  SpotLook get look => maybe ? SpotLook.maybe : gas == null ? SpotLook.unknown : gas! ? SpotLook.good : SpotLook.bad;
   String get line => wait == 0 ? 'no line' : wait == 60 ? 'line of an hour or more' : 'about $wait min line';
   String get status => gas == null ? 'No news from drivers yet' : gas! ? 'Has gas, $line' : 'No gas';
   /// Many pumps have the same name. The address tells them apart.
@@ -74,7 +77,7 @@ class _CngPageState extends State<CngPage> {
   RoadRoute? _route;
   List<Pump> _list = const [];
   String? _chosen, _error;
-  bool _busy = true, _gasOnly = false;
+  bool _busy = true, _gasOnly = false, _sureOnly = false;
   double? _within;
   String? _company;
   int _turn = 0;
@@ -162,7 +165,7 @@ class _CngPageState extends State<CngPage> {
 
   @override
   Widget build(BuildContext context) {
-    final app = context.app, l = _list.where((p) => (!_gasOnly || (p.gas ?? false)) && (_way || _within == null || (p.km ?? 0) <= _within!) && (_company == null || p.company.key == _company)).toList(), mine = _at?.name == 'You';
+    final app = context.app, sure = _list.where((p) => !p.maybe).toList(), l = _list.where((p) => (!_sureOnly || !p.maybe) && (!_gasOnly || (p.gas ?? false)) && (_way || _within == null || (p.km ?? 0) <= _within!) && (_company == null || p.company.key == _company)).toList(), mine = _at?.name == 'You';
     final google = Uri.https('www.google.com', '/maps/search/', {'api': '1', 'query': mine || _at == null ? 'CNG pump near me' : 'CNG pump near ${app.mapsName(_at!).split(',').take(2).join(',')}'});
     return MapSheet(
       start: .52,
@@ -221,11 +224,13 @@ class _CngPageState extends State<CngPage> {
         ],
         if (_error != null) Empty(_error!, 'Try again in a moment.', icon: Ph.offline, button: 'Try again', onTap: _load),
         if (_busy && _list.isEmpty) const Padding(padding: EdgeInsets.all(28), child: Center(child: CircularProgressIndicator(color: C.ink))),
-        if (_way && _route != null && _list.isNotEmpty) ...[const Gap(6), _RoadCard(_route!, _list, _open), const Gap(4)],
+        if (_way && _route != null && _list.isNotEmpty) ...[const Gap(6), _RoadCard(_route!, sure, _open), const Gap(4)],
         if (_list.isNotEmpty) ...[
           _Filters(
             gas: _gasOnly,
             onGas: () => setState(() => _gasOnly = !_gasOnly),
+            sure: sure.length == _list.length ? null : _sureOnly,
+            onSure: () => setState(() => _sureOnly = !_sureOnly),
             within: _way ? null : _within,
             far: !_way,
             onWithin: (v) => setState(() => _within = _within == v ? null : v),
@@ -235,7 +240,7 @@ class _CngPageState extends State<CngPage> {
           ),
           Padding(
             padding: const EdgeInsets.only(top: 12, bottom: 2),
-            child: Text(l.length == _list.length ? plural(l.length, 'pump') : '${l.length} of ${plural(_list.length, 'pump')}', style: T.title),
+            child: Text(l.length == _list.length ? sure.length == l.length ? plural(l.length, 'pump') : '${plural(sure.length, 'CNG pump')}, ${l.length - sure.length} not confirmed' : '${l.length} of ${plural(_list.length, 'pump')}', style: T.title),
           ),
           if (l.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text(_gasOnly ? 'No driver has reported gas here in the last 3 hours. Turn off "Gas now" to see all pumps.' : 'No pump fits. Turn a filter off to see more.', style: T.muted)),
           if (_way && _route != null && l.isNotEmpty) _Timeline(_route!, _from ?? widget.from, _to ?? widget.to, l, _open) else Lines([for (final p in l) _PumpRow(p, () => _open(p))]),
@@ -256,8 +261,8 @@ class PumpStatus extends StatelessWidget {
   final bool large;
   @override
   Widget build(BuildContext context) {
-    final (bg, ink, icon) = switch (p.look) { SpotLook.good => (C.goodSoft, C.good, Ph.check), SpotLook.bad => (C.badSoft, C.bad, Ph.close), SpotLook.unknown => (C.fill, C.muted, Ph.info) };
-    if (!large) return Tag(p.gas == null ? 'No news' : p.gas! ? 'Gas, ${p.line}' : 'No gas', color: bg, ink: p.gas == null ? C.ink : ink);
+    final (bg, ink, icon) = switch (p.look) { SpotLook.good => (C.goodSoft, C.good, Ph.check), SpotLook.bad => (C.badSoft, C.bad, Ph.close), SpotLook.unknown => (C.fill, C.muted, Ph.info), SpotLook.maybe => (const Color(0xFFFFF1CC), C.ink, Ph.warning) };
+    if (!large) return Tag(p.maybe ? 'CNG not confirmed' : p.gas == null ? 'No news' : p.gas! ? 'Gas, ${p.line}' : 'No gas', color: bg, ink: p.gas == null ? C.ink : ink);
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 13, 14, 11),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14)),
@@ -265,7 +270,7 @@ class PumpStatus extends StatelessWidget {
         children: [
           Icon(icon, size: 28, color: ink),
           const Gap(12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(p.status, style: const TextStyle(fontWeight: FontWeight.w700)), Text(p.saidAt == null ? 'Be the first to tell others' : '${p.by}, ${ago(p.saidAt!)}', style: T.muted)])),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(p.maybe ? 'CNG is not confirmed here' : p.status, style: const TextStyle(fontWeight: FontWeight.w700)), Text(p.maybe ? 'It may be a petrol pump without CNG. Do not rely on it with an empty tank.' : p.saidAt == null ? 'Be the first to tell others' : '${p.by}, ${ago(p.saidAt!)}', style: T.muted)])),
         ],
       ),
     );
@@ -365,9 +370,12 @@ class Rating extends StatelessWidget {
 }
 
 class _Filters extends StatelessWidget {
-  const _Filters({required this.gas, required this.onGas, required this.within, required this.far, required this.onWithin, required this.company, required this.companies, required this.onCompany});
+  const _Filters({required this.gas, required this.onGas, required this.sure, required this.onSure, required this.within, required this.far, required this.onWithin, required this.company, required this.companies, required this.onCompany});
   final bool gas, far;
-  final VoidCallback onGas;
+  final VoidCallback onGas, onSure;
+
+  /// Null when every pump is known to have CNG.
+  final bool? sure;
   final double? within;
   final void Function(double) onWithin;
   final String? company;
@@ -404,6 +412,7 @@ class _Filters extends StatelessWidget {
       clipBehavior: Clip.none,
       children: [
         _chip('Gas now', gas, onGas, sign: Icon(gas ? Ph.check : PhF.fuel, size: 19, color: gas ? C.white : C.good)),
+        if (sure != null) _chip('Sure CNG only', sure!, onSure),
         if (far) for (final v in const [5.0, 10.0, 25.0]) _chip('${v.round()} km', within == v, () => onWithin(v)),
         if (companies.length > 1) for (final c in companies) _chip(c.name.isEmpty ? c.short : c.name, company == c.key, () => onCompany(c.key), sign: CompanySign(c, size: 24)),
       ],
@@ -501,7 +510,7 @@ class _RoadCard extends StatelessWidget {
               child: LayoutBuilder(
                 builder: (_, box) => GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapUp: (d) {
+                  onTapUp: list.isEmpty ? null : (d) {
                     final km = (d.localPosition.dx - 12) / (box.maxWidth - 24) * route.km;
                     onOpen(list.reduce((a, b) => ((a.along ?? 0) - km).abs() <= ((b.along ?? 0) - km).abs() ? a : b));
                   },

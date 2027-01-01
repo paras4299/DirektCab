@@ -38,8 +38,9 @@ export function createMapKeys({ env, db, maps, fail }) {
     test: async q => { const s = service(q.service); await load(); const t = await maps.test(s) || fail(409, 'Add a key first.'); maps.tested(s, t); return t; },
     /** Google may also be chosen without a key here: then only Android apps that were built with GOOGLE_MAPS_KEY show it. */
     async pick(q) {
-      await load(); const what = q.what === 'search' ? 'search' : 'map', v = String(q.service || ''); if (!(what === 'map' ? ['free', 'ola', 'google', 'other'] : ['free', 'ola']).includes(v)) fail(400, 'Choose a map service.');
-      if (v !== 'free' && !(v === 'google' && !await db.one("select 1 from map_keys where service='google'"))) { const t = await maps.test(v, null, what) || fail(409, `Add a key for ${NAMES[v]} first.`), bad = t.find(x => !x.ok); if (bad) fail(409, `${NAMES[v]} stays off. ${bad.error}`); }
+      await load(); const what = q.what === 'search' ? 'search' : 'map', v = String(q.service || ''); if (!(what === 'map' ? ['free', 'ola', 'google', 'other'] : ['free', 'ola', 'google']).includes(v)) fail(400, 'Choose a map service.');
+      if (what === 'search' && v === 'google' && maps.provider !== 'google') fail(409, 'Choose Google Maps as the map first. Google allows its search only together with its map.');
+      if (v !== 'free' && !(what === 'map' && v === 'google' && !await db.one("select 1 from map_keys where service='google'"))) { const t = await maps.test(v, null, what) || fail(409, `Add a key for ${NAMES[v]} first.`), bad = t.find(x => !x.ok); if (bad) fail(409, `${NAMES[v]} stays off. ${bad.error}`); }
       return { what, v, write: c => c.q(`update settings set ${what === 'map' ? 'map_pick' : 'search_pick'}=$1 where id=1`, [v]) };
     },
     async remove(q) { const s = service(q.service); return { s, write: async c => { await c.q('delete from map_keys where service=$1', [s]); await c.q("update settings set map_pick = case when map_pick=$1 then 'free' else map_pick end, search_pick = case when search_pick=$1 then 'free' else search_pick end where id=1", [s]); } }; },

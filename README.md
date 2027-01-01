@@ -57,7 +57,7 @@ With the key every map in the Android app is Google Maps, with satellite picture
 
 Admin, Maps: add a key for Ola Maps, Google Maps or another map service, test it, and choose which map the app shows and who does address search and road routes. Each key is tested before it is saved, stored encrypted with `SECRET`, and never sent to the app or shown again. No new app is needed. Set a monthly limit for each service: after it, and when a service fails, the free map is used by itself.
 
-For Google the server needs a key with "Map Tiles API" (India: 700,000 pictures a month free, December 2026). It also gives sharp satellite pictures. Turn on "Places API (New)" for the same key too: then drivers also see the CNG pumps of Google while Google is the chosen map (India: 35,000 searches a month free, December 2026; the server stops at 30,000). Search and routes are not offered by Google here, because its terms do not let us keep routes in the database.
+For Google the server needs a key with "Map Tiles API" (India: 700,000 pictures a month free, December 2026). It also gives sharp satellite pictures. Turn on "Places API (New)" for the same key too: then drivers also see the CNG pumps of Google while Google is the chosen map (India: 35,000 searches a month free, December 2026; the server stops at 30,000). For address search by Google also turn on "Geocoding API". Google's terms let us keep the address that a customer chooses for his own booking, but not the list of suggestions, and its search may only be used together with its map. Road routes stay with Ola Maps or the free service, because they are kept in the database.
 
 You can also set the Ola key in `.env`, as below. A key from the admin wins.
 

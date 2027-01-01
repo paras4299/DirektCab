@@ -14,7 +14,7 @@ export function createCng({ fail, str, id, D, km, project, settings, tellAdmins,
     const gas = Object.fromEntries((await c.q(`select distinct on (r.cng) r.cng, r.gas, r.wait, r.at, split_part(u.name,' ',1) by from cng_reports r join users u on u.id=r.driver_id where r.cng = any($1) and r.at > $2 and r.gas is not null order by r.cng, r.at desc`, [ids, D(now() - FRESH)])).map(r => [r.cng, r]));
     const price = Object.fromEntries((await c.q('select distinct on (cng) cng, price::float8 price, at from cng_reports where cng = any($1) and price is not null and at > $2 order by cng, at desc', [ids, D(now() - 14 * DAY)])).map(r => [r.cng, r]));
     const rated = Object.fromEntries((await c.q('select cng, round(avg(stars),1)::float8 stars, count(*) n from cng_reviews where cng = any($1) group by cng', [ids])).map(r => [r.cng, r]));
-    return l.map(x => { const g = gas[x.id], p = price[x.id], r = rated[x.id]; return { id: x.id, company: companyOf(x), stars: r?.stars ?? null, reviews: r?.n || 0, name: x.name, brand: x.brand, address: x.address, hours: x.hours, lat: x.lat, lng: x.lng, km: x.km, along: x.along, off: x.off, report: g ? { gas: g.gas, wait: g.wait, at: g.at, by: g.by } : null, price: p ? { rs: p.price, at: p.at } : null }; });
+    return l.map(x => { const g = gas[x.id], p = price[x.id], r = rated[x.id]; return { id: x.id, maybe: !!x.maybe && !g && !p, company: companyOf(x), stars: r?.stars ?? null, reviews: r?.n || 0, name: x.name, brand: x.brand, address: x.address, hours: x.hours, lat: x.lat, lng: x.lng, km: x.km, along: x.along, off: x.off, report: g ? { gas: g.gas, wait: g.wait, at: g.at, by: g.by } : null, price: p ? { rs: p.price, at: p.at } : null }; });
   }
   /** Names of the companies, and the pictures that the admin uploaded for them. */
   const companies = async c => { const f = Object.fromEntries((await c.q('select company, file from cng_logos')).map(r => [r.company, r.file])); return Object.fromEntries(Object.entries(COMPANIES).map(([k, [name]]) => [k, { name, logo: f[k] || null }])); };
@@ -26,8 +26,8 @@ export function createCng({ fail, str, id, D, km, project, settings, tellAdmins,
     for (let k = 1; k <= n; k++) { const at = total * k / n; while (i < pts.length - 1 && sum[i] < at) i++; const len = sum[i] - sum[i - 1] || 1, f = Math.min(1, Math.max(0, (at - sum[i - 1]) / len)); out.push([pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f]); } return out;
   }
   /** Adds pumps that Ola Maps and Google know, but not where we have a pump ourselves within 300 metres, also when the admin hides it. */
-  async function withOla(c, own, points, a, b, x, y, road) {
-    const more = await maps.pumps?.(points, { box: [a, b, x, y], road }).catch(e => { console.error('pumps:', e.message); return []; }) || []; if (!more.length) return own;
+  async function withOla(c, own, points, a, b, x, y, { road, near } = {}) {
+    const more = await maps.pumps?.(points, { box: [a, b, x, y], near, road }).catch(e => { console.error('pumps:', e.message); return []; }) || []; if (!more.length) return own;
     const ours = await c.q('select lat, lng from cng where lat between $1 and $2 and lng between $3 and $4', [a - .01, b + .01, x - .01, y + .01]), out = [...own], mine = new Map(out.map((p, i) => [p.id, i])), live = [];
     for (const p of more) if (mine.has(p.id)) { const i = mine.get(p.id); if (p.id.startsWith('g-')) out[i] = { ...out[i], name: p.name, address: p.address, lat: p.lat, lng: p.lng }; } else if (p.lat >= a && p.lat <= b && p.lng >= x && p.lng <= y && !ours.some(o => km([o.lat, o.lng], [p.lat, p.lng]) < .3) && !live.some(o => km([o.lat, o.lng], [p.lat, p.lng]) < .15)) live.push({ brand: '', hours: '', ...p }); return [...out, ...live];
   }
@@ -42,7 +42,7 @@ export function createCng({ fail, str, id, D, km, project, settings, tellAdmins,
   const A = {
     async 'cng.near'(c, q, u) {
       await driver(c, u); const p = spot(q), e = [p.lat - .75, p.lat + .75, p.lng - .8, p.lng + .8]; await limit('cn' + u.id, 120, HOUR);
-      const l = (await withOla(c, await box(c, ...e), [[0, 0], [.35, 0], [-.35, 0], [0, .37], [0, -.37]].map(([a, b]) => [p.lat + a, p.lng + b]), ...e)).map(x => ({ ...x, km: Math.round(km([p.lat, p.lng], [x.lat, x.lng]) * 10) / 10 })).filter(x => x.km <= 80).sort((a, b) => a.km - b.km).slice(0, 100);
+      const l = (await withOla(c, await box(c, ...e), [[0, 0], [.35, 0], [-.35, 0], [0, .37], [0, -.37]].map(([a, b]) => [p.lat + a, p.lng + b]), ...e, { near: [p.lat - .2, p.lat + .2, p.lng - .21, p.lng + .21] })).map(x => ({ ...x, km: Math.round(km([p.lat, p.lng], [x.lat, x.lng]) * 10) / 10 })).filter(x => x.km <= 80).sort((a, b) => a.km - b.km).slice(0, 100);
       return { list: await told(c, l), companies: await companies(c) };
     },
     /** Pumps within 3 km of the road, in the order in which the car passes them. */
@@ -50,10 +50,10 @@ export function createCng({ fail, str, id, D, km, project, settings, tellAdmins,
       await driver(db, u); let route;
       if (q.bookingId) { const b = await db.one('select t.route from bookings b join trips t on t.id=b.trip_id where b.id=$1 and (b.driver_id=$2 or $3)', [String(q.bookingId), u.id, !!u.admin]) || fail(404, 'Booking not found.'); route = b.route; } else { await limit('cr' + u.id, 60, HOUR); route = await roadRoute(place(q.from, 'where you start'), place(q.to, 'where you go')); }
       const la = route.pts.map(p => p[0]), ln = route.pts.map(p => p[1]), l = [], near = route.src === 'local' ? 15 : route.src === 'estimate' ? 8 : 3;
-      const len = route.pts.reduce((n, p, i) => i ? n + km(route.pts[i - 1], p) : 0, 0), parts = Math.min(6, Math.max(1, Math.ceil(len / 110))), fine = steps(route.pts, .8, 900), size = Math.ceil(fine.length / parts), road = Array.from({ length: parts }, (_, i) => fine.slice(i * size, (i + 1) * size + 1)).filter(l => l.length > 1);
+      const len = route.pts.reduce((n, p, i) => i ? n + km(route.pts[i - 1], p) : 0, 0), parts = Math.min(8, Math.max(1, Math.ceil(len / 60))), fine = steps(route.pts, .8, 900), size = Math.ceil(fine.length / parts), road = Array.from({ length: parts }, (_, i) => fine.slice(i * size, (i + 1) * size + 1)).filter(l => l.length > 1);
       const e = [Math.min(...la) - .15, Math.max(...la) + .15, Math.min(...ln) - .15, Math.max(...ln) + .15];
-      for (const x of await withOla(db, await box(db, ...e), steps(route.pts, 28, 28), ...e, road)) { const p = project([x.lat, x.lng], route.pts); if (p.off <= near) l.push({ ...x, off: Math.round(p.off * 10) / 10, along: Math.round(p.total ? route.km * p.along / p.total : 0) }); }
-      l.sort((a, b) => a.along - b.along); return { route, list: await told(db, l.slice(0, 120)), companies: await companies(db) };
+      for (const x of await withOla(db, await box(db, ...e), steps(route.pts, 28, 28), ...e, { road })) { const p = project([x.lat, x.lng], route.pts); if (p.off <= (x.maybe ? 1 : near)) l.push({ ...x, off: Math.round(p.off * 10) / 10, along: Math.round(p.total ? route.km * p.along / p.total : 0) }); }
+      l.sort((a, b) => a.along - b.along); return { route, list: await told(db, l.slice(0, 160)), companies: await companies(db) };
     },
     async 'cng.report'(c, q, u) {
       await working(c, u); const x = await pumpOf(c, String(q.id || ''), q.lat != null ? spot(q) : null);

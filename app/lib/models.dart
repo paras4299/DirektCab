@@ -5,9 +5,12 @@ List<T> listOf<T>(dynamic v, T Function(Json) f) => [for (final x in (v as List?
 Json obj(dynamic v) => (v as Map? ?? const {}).cast<String, dynamic>();
 
 class Place {
-  const Place(this.name, this.lat, this.lng) : state = null;
-  Place.of(Json j) : name = j['name'] as String, lat = (j['lat'] as num).toDouble(), lng = (j['lng'] as num).toDouble(), state = null;
-  Place.town(this.name, this.lat, this.lng, this.state);
+  const Place(this.name, this.lat, this.lng) : state = null, pid = null;
+  Place.of(Json j) : name = j['name'] as String, lat = (j['lat'] as num? ?? 0).toDouble(), lng = (j['lng'] as num? ?? 0).toDouble(), state = null, pid = j['pid'] as String?;
+  Place.town(this.name, this.lat, this.lng, this.state) : pid = null;
+
+  /// Set for a suggestion by Google. Its point is not known until the server is asked for it.
+  final String? pid;
   final String? state;
   final String name;
   final double lat, lng;

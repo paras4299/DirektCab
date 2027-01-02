@@ -143,10 +143,8 @@ class _CngPageState extends State<CngPage> {
 
   Future<void> _open(Pump p) async {
     setState(() => _chosen = p.id);
-    await context.open<void>(PumpPage(p, to: _way ? _to ?? widget.to : null));
-    if (!mounted) return;
-    setState(() => _chosen = null);
-    await _load();
+    await context.open<void>(PumpPage(p, to: _way ? _to ?? widget.to : null, onChange: (n) => mounted ? setState(() => _list = [for (final x in _list) x.id == n.id ? n : x]) : null));
+    if (mounted) setState(() => _chosen = null);
   }
 
   Future<void> _add() async {

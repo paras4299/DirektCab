@@ -73,16 +73,18 @@ export function createMaps(env, cache, usage) {
   }
   // Google Places, only while Google is the map: its places may not stand on another map. Nothing but the id is remembered.
   const places = env.GOOGLE_PLACES_URL || 'https://places.googleapis.com', seenIds = new Set();
-  const fields = key => ({ headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.location,places.types,places.businessStatus,nextPageToken' } });
-  const googlePump = p => ({ id: 'g-' + p.id, name: (clean(p.displayName?.text).split(',')[0] || 'CNG pump').slice(0, 80), address: clean(String(p.formattedAddress || '').replace(/,? India$/, '')).slice(0, 160), lat: p.location?.latitude, lng: p.location?.longitude, types: p.types, shut: /CLOSED/.test(p.businessStatus || '') });
+  const fields = key => ({ headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.location,places.types,places.primaryTypeDisplayName,places.businessStatus,nextPageToken' } });
+  const googlePump = p => ({ id: 'g-' + p.id, name: (clean(p.displayName?.text).split(',')[0] || 'CNG pump').slice(0, 80), address: clean(String(p.formattedAddress || '').replace(/,? India$/, '')).slice(0, 160), lat: p.location?.latitude, lng: p.location?.longitude, types: p.types, kind: p.primaryTypeDisplayName?.text || '', shut: /CLOSED/.test(p.businessStatus || '') });
   // Google also answers "CNG pump" with petrol pumps that do not say CNG in their name. Some have it, some do not, so they are marked.
-  const maybeCng = p => (p.types || []).includes('gas_station') && !/\b(ev|electric|charging|kits?|lpg|office|biodiesel|bio diesel)\b/i.test(p.name);
-  async function googleFind(where, pages) {
+  // Many pumps are called just "IndianOil" there. Then Google's own category says that it is a CNG station.
+  const cngKind = p => /natural gas|\bcng\b/i.test(p.kind) && !/\b(kits?|fitting|conversion|repair|office)\b/i.test(p.name);
+  const maybeCng = p => ((p.types || []).includes('gas_station') || /\b(indian ?oil|hindustan petroleum|bharat petroleum|hp|bpcl|hpcl|iocl|nayara|essar|jio|reliance|shell|petroleum|petrol|filling station|fuels?)\b/i.test(p.name)) && !/\b(ev|electric|charging|kits?|lpg|office|biodiesel|bio diesel)\b/i.test(p.name);
+  async function googleFind(where, pages, words = 'CNG pump') {
     const out = []; let token; for (let i = 0; i < pages; i++) {
-      const r = await ask('google', 'pumps', () => `${places}/v1/places:searchText`, { method: 'POST', body: JSON.stringify({ textQuery: 'CNG pump', pageSize: 20, languageCode: 'en', regionCode: 'IN', ...where, ...(token && { pageToken: token }) }), with: fields }); if (!r) break;
-      const d = await r.json().catch(() => ({})); out.push(...(d.places || []).map(googlePump).map(p => isCng(p) ? p : maybeCng(p) ? { ...p, maybe: true } : null).filter(p => p && !p.shut && Number.isFinite(p.lat) && Number.isFinite(p.lng))); if (!(token = d.nextPageToken)) break;
+      const r = await ask('google', 'pumps', () => `${places}/v1/places:searchText`, { method: 'POST', body: JSON.stringify({ textQuery: words, pageSize: 20, languageCode: 'en', regionCode: 'IN', ...where, ...(token && { pageToken: token }) }), with: fields }); if (!r) break;
+      const d = await r.json().catch(() => ({})); out.push(...(d.places || []).map(googlePump).map(p => isCng(p) || cngKind(p) ? p : maybeCng(p) ? { ...p, maybe: true } : null).filter(p => p && !p.shut && Number.isFinite(p.lat) && Number.isFinite(p.lng))); if (!(token = d.nextPageToken)) break;
     }
-    for (const p of out) { delete p.types; delete p.shut; seenIds.add(p.id); } while (seenIds.size > 50000) seenIds.delete(seenIds.values().next().value); return out;
+    for (const p of out) { delete p.types; delete p.kind; delete p.shut; seenIds.add(p.id); } while (seenIds.size > 50000) seenIds.delete(seenIds.values().next().value); return out;
   }
   const encode = l => { let s = '', a = 0, b = 0; const put = v => { v = v < 0 ? ~(v << 1) : v << 1; while (v >= 32) { s += String.fromCharCode((32 | (v & 31)) + 63); v >>= 5; } s += String.fromCharCode(v + 63); }; for (const [x, y] of l) { const p = Math.round(x * 1e5), q = Math.round(y * 1e5); put(p - a); put(q - b); a = p; b = q; } return s; };
 
@@ -139,7 +141,7 @@ export function createMaps(env, cache, usage) {
     suggest: async q => !olaOn() && !photon ? [] : cached('s:' + q.toLowerCase(), async () => some(await find(q)) || (!photon ? null : fair(async () => ((await j(`${photon}/api?lang=en&limit=8&bbox=68,6,98,38&q=${encodeURIComponent(q)}`, { headers: head })).features || []).filter(f => f.properties?.countrycode === 'IN' && f.properties.name).slice(0, 6).map(({ properties: p, geometry: g }) => ({ name: [...new Set([p.name, p.city || p.district || p.county, p.state])].filter(Boolean).join(', '), lat: g.coordinates[1], lng: g.coordinates[0] }))))),
     /** Pumps by Ola near these points, and by Google in the box or along the road, when there are keys. [road] is a list of parts of the road. */
     async pumps(points, { box, near, road } = {}) {
-      const byGoogle = map() === 'google' ? road ? Promise.all(road.map(l => googleFind({ searchAlongRouteParameters: { polyline: { encodedPolyline: encode(l) } } }, 3))) : Promise.all([box, near].filter(Boolean).map(b => googleFind({ locationRestriction: { rectangle: { low: { latitude: b[0], longitude: b[2] }, high: { latitude: b[1], longitude: b[3] } } } }, 3))) : [];
+      const byGoogle = map() === 'google' ? road ? Promise.all(road.flatMap(l => [['CNG pump', 3], ['compressed natural gas station', 1]].map(([w, n]) => googleFind({ searchAlongRouteParameters: { polyline: { encodedPolyline: encode(l) } } }, n, w)))) : Promise.all([box, near].filter(Boolean).flatMap(b => [['CNG pump', 3], ['compressed natural gas station', 1]].map(([w, n]) => googleFind({ locationRestriction: { rectangle: { low: { latitude: b[0], longitude: b[2] }, high: { latitude: b[1], longitude: b[3] } } } }, n, w)))) : [];
       const l = []; if (has('ola')) for (let i = 0; i < points.length; i += 5) l.push(...(await Promise.all(points.slice(i, i + 5).map(p => around(p[0], p[1])))).flat());
       const all = [...new Map([...(await byGoogle).flat(), ...l].map(p => [p.id, p])).values()]; return [...all.filter(p => !p.maybe), ...all.filter(p => p.maybe)];
     },

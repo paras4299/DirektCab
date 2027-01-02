@@ -14,7 +14,7 @@ export function createCng({ fail, str, id, D, km, project, settings, tellAdmins,
     const gas = Object.fromEntries((await c.q(`select distinct on (r.cng) r.cng, r.gas, r.wait, r.at, split_part(u.name,' ',1) by from cng_reports r join users u on u.id=r.driver_id where r.cng = any($1) and r.at > $2 and r.gas is not null order by r.cng, r.at desc`, [ids, D(now() - FRESH)])).map(r => [r.cng, r]));
     const price = Object.fromEntries((await c.q('select distinct on (cng) cng, price::float8 price, at from cng_reports where cng = any($1) and price is not null and at > $2 order by cng, at desc', [ids, D(now() - 14 * DAY)])).map(r => [r.cng, r]));
     const rated = Object.fromEntries((await c.q('select cng, round(avg(stars),1)::float8 stars, count(*) n from cng_reviews where cng = any($1) group by cng', [ids])).map(r => [r.cng, r]));
-    return l.map(x => { const g = gas[x.id], p = price[x.id], r = rated[x.id]; return { id: x.id, maybe: !!x.maybe && !g && !p, company: companyOf(x), stars: r?.stars ?? null, reviews: r?.n || 0, name: x.name, brand: x.brand, address: x.address, hours: x.hours, lat: x.lat, lng: x.lng, km: x.km, along: x.along, off: x.off, report: g ? { gas: g.gas, wait: g.wait, at: g.at, by: g.by } : null, price: p ? { rs: p.price, at: p.at } : null }; });
+    return l.map(x => { const g = gas[x.id], p = price[x.id], r = rated[x.id]; return { id: x.id, maybe: !!x.maybe && !g && !p, company: companyOf(x), stars: r?.stars ?? null, reviews: r?.n || 0, name: x.name, brand: x.brand, address: x.also ? [x.also, x.address].filter(Boolean).join(', ').slice(0, 200) : x.address, hours: x.hours, lat: x.lat, lng: x.lng, km: x.km, along: x.along, off: x.off, report: g ? { gas: g.gas, wait: g.wait, at: g.at, by: g.by } : null, price: p ? { rs: p.price, at: p.at } : null }; });
   }
   /** Names of the companies, and the pictures that the admin uploaded for them. */
   const companies = async c => { const f = Object.fromEntries((await c.q('select company, file from cng_logos')).map(r => [r.company, r.file])); return Object.fromEntries(Object.entries(COMPANIES).map(([k, [name]]) => [k, { name, logo: f[k] || null }])); };
@@ -29,7 +29,10 @@ export function createCng({ fail, str, id, D, km, project, settings, tellAdmins,
   async function withOla(c, own, points, a, b, x, y, { road, near } = {}) {
     const more = await maps.pumps?.(points, { box: [a, b, x, y], near, road }).catch(e => { console.error('pumps:', e.message); return []; }) || []; if (!more.length) return own;
     const ours = await c.q('select lat, lng from cng where lat between $1 and $2 and lng between $3 and $4', [a - .01, b + .01, x - .01, y + .01]), out = [...own], mine = new Map(out.map((p, i) => [p.id, i])), live = [];
-    for (const p of more) if (mine.has(p.id)) { const i = mine.get(p.id); if (p.id.startsWith('g-')) out[i] = { ...out[i], name: p.name, address: p.address, lat: p.lat, lng: p.lng }; } else if (p.lat >= a && p.lat <= b && p.lng >= x && p.lng <= y && !ours.some(o => km([o.lat, o.lng], [p.lat, p.lng]) < .3) && !live.some(o => km([o.lat, o.lng], [p.lat, p.lng]) < .15)) live.push({ brand: '', hours: '', ...p }); return [...out, ...live];
+    for (const p of more) if (mine.has(p.id)) { const i = mine.get(p.id); if (p.id.startsWith('g-')) out[i] = { ...out[i], name: p.name, address: p.address, lat: p.lat, lng: p.lng }; } else if (p.lat >= a && p.lat <= b && p.lng >= x && p.lng <= y && !ours.some(o => km([o.lat, o.lng], [p.lat, p.lng]) < .3) ) {
+      // A gas company and the petrol pump it stands on are one place. Both names stay, because drivers know either.
+      const same = live.find(o => km([o.lat, o.lng], [p.lat, p.lng]) < .15); if (!same) live.push({ brand: '', hours: '', ...p }); else if (!same.also && p.name.toLowerCase() !== same.name.toLowerCase()) same.also = p.name;
+    } return [...out, ...live];
   }
   /** A pump on our own list. One by Ola joins it when somebody says something about it. */
   async function pumpOf(c, pid, at) {

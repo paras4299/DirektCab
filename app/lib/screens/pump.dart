@@ -8,8 +8,9 @@ import 'cng.dart';
 
 /// One pump: gas, price, what drivers think of it, and the way there.
 class PumpPage extends StatefulWidget {
-  const PumpPage(this.pump, {super.key, this.to});
+  const PumpPage(this.pump, {super.key, this.to, this.onChange});
   final Pump pump;
+  final void Function(Pump)? onChange;
 
   /// Where the driver goes, when the pump is on his way.
   final Place? to;
@@ -37,6 +38,7 @@ class _PumpPageState extends State<PumpPage> {
         _error = null;
         if (r['pump'] != null) p = Pump.fresh(p, obj(r['pump']));
       });
+      widget.onChange?.call(p);
     } on ApiError catch (e) {
       if (mounted) setState(() => _error = e.message);
     }

@@ -26,13 +26,16 @@ export function createCng({ fail, str, id, D, km, project, settings, tellAdmins,
     for (let k = 1; k <= n; k++) { const at = total * k / n; while (i < pts.length - 1 && sum[i] < at) i++; const len = sum[i] - sum[i - 1] || 1, f = Math.min(1, Math.max(0, (at - sum[i - 1]) / len)); out.push([pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f]); } return out;
   }
   /** Adds pumps that Ola Maps and Google know, but not where we have a pump ourselves within 300 metres, also when the admin hides it. */
-  async function withOla(c, own, points, a, b, x, y, { road, near } = {}) {
-    const more = await maps.pumps?.(points, { box: [a, b, x, y], near, road }).catch(e => { console.error('pumps:', e.message); return []; }) || []; if (!more.length) return own;
+  /** Pumps that are not sure to have CNG come only when the admin wants all, or for his own check. */
+  async function withOla(c, own, points, a, b, x, y, { road, near, check } = {}) {
+    const found = await maps.pumps?.(points, { box: [a, b, x, y], near, road }).catch(e => { console.error('pumps:', e.message); return []; }) || [], all = check || (await settings(c)).cngAll;
+    const marks = new Map((await c.q('select id, has from cng_marks where id = any($1)', [[...own, ...found].map(p => p.id)])).map(r => [r.id, r.has])); if (!check) own = own.filter(p => marks.get(p.id) !== false);
+    const more = found.filter(p => check || marks.get(p.id) !== false).map(p => marks.has(p.id) ? { ...p, maybe: !marks.get(p.id), mark: marks.get(p.id) } : p).sort((p, q) => !!p.maybe - !!q.maybe); if (!more.length) return own;
     const ours = await c.q('select lat, lng from cng where lat between $1 and $2 and lng between $3 and $4', [a - .01, b + .01, x - .01, y + .01]), out = [...own], mine = new Map(out.map((p, i) => [p.id, i])), live = [];
     for (const p of more) if (mine.has(p.id)) { const i = mine.get(p.id); if (p.id.startsWith('g-')) out[i] = { ...out[i], name: p.name, address: p.address, lat: p.lat, lng: p.lng }; } else if (p.lat >= a && p.lat <= b && p.lng >= x && p.lng <= y && !ours.some(o => km([o.lat, o.lng], [p.lat, p.lng]) < .3) ) {
       // A gas company and the petrol pump it stands on are one place. Both names stay, because drivers know either.
       const same = live.find(o => km([o.lat, o.lng], [p.lat, p.lng]) < .15); if (!same) live.push({ brand: '', hours: '', ...p }); else if (!same.also && p.name.toLowerCase() !== same.name.toLowerCase()) same.also = p.name;
-    } return [...out, ...live];
+    } return [...out, ...live.filter(p => all || !p.maybe)];
   }
   /** A pump on our own list. One by Ola joins it when somebody says something about it. */
   async function pumpOf(c, pid, at) {
@@ -40,6 +43,15 @@ export function createCng({ fail, str, id, D, km, project, settings, tellAdmins,
     if (pid.startsWith('g-') && maps.seenId?.(pid)) { if (!at) fail(409, 'Turn on your location and tell us when you are at the pump.'); await c.q("insert into cng(id,name,lat,lng,source) values($1,'CNG pump',$2,$3,'driver') on conflict(id) do nothing", [pid, at.lat, at.lng]); return c.one('select * from cng where id=$1', [pid]); }
     const p = pid.startsWith('ola-') && maps.pump?.(pid); if (!p) gone();
     await c.q("insert into cng(id,name,address,lat,lng,source) values($1,$2,$3,$4,$5,'ola') on conflict(id) do nothing", [pid, p.name, p.address, p.lat, p.lng]); return c.one('select * from cng where id=$1', [pid]);
+  }
+
+  /** Pumps close to a road, in the order in which the car passes them. */
+  async function along(route, check) {
+      const la = route.pts.map(p => p[0]), ln = route.pts.map(p => p[1]), l = [], near = route.src === 'local' ? 15 : route.src === 'estimate' ? 8 : 3;
+      const len = route.pts.reduce((n, p, i) => i ? n + km(route.pts[i - 1], p) : 0, 0), parts = Math.min(8, Math.max(1, Math.ceil(len / 60))), fine = steps(route.pts, .8, 900), size = Math.ceil(fine.length / parts), road = Array.from({ length: parts }, (_, i) => fine.slice(i * size, (i + 1) * size + 1)).filter(l => l.length > 1);
+      const e = [Math.min(...la) - .15, Math.max(...la) + .15, Math.min(...ln) - .15, Math.max(...ln) + .15];
+      for (const x of await withOla(db, await box(db, ...e), steps(route.pts, 28, 28), ...e, { road, check })) { const p = project([x.lat, x.lng], route.pts); if (p.off <= (x.maybe ? 1 : near)) l.push({ ...x, off: Math.round(p.off * 10) / 10, along: Math.round(p.total ? route.km * p.along / p.total : 0) }); }
+      return l.sort((a, b) => a.along - b.along);
   }
 
   const A = {
@@ -52,11 +64,7 @@ export function createCng({ fail, str, id, D, km, project, settings, tellAdmins,
     async 'cng.route'(_c, q, u) {
       await driver(db, u); let route;
       if (q.bookingId) { const b = await db.one('select t.route from bookings b join trips t on t.id=b.trip_id where b.id=$1 and (b.driver_id=$2 or $3)', [String(q.bookingId), u.id, !!u.admin]) || fail(404, 'Booking not found.'); route = b.route; } else { await limit('cr' + u.id, 60, HOUR); route = await roadRoute(place(q.from, 'where you start'), place(q.to, 'where you go')); }
-      const la = route.pts.map(p => p[0]), ln = route.pts.map(p => p[1]), l = [], near = route.src === 'local' ? 15 : route.src === 'estimate' ? 8 : 3;
-      const len = route.pts.reduce((n, p, i) => i ? n + km(route.pts[i - 1], p) : 0, 0), parts = Math.min(8, Math.max(1, Math.ceil(len / 60))), fine = steps(route.pts, .8, 900), size = Math.ceil(fine.length / parts), road = Array.from({ length: parts }, (_, i) => fine.slice(i * size, (i + 1) * size + 1)).filter(l => l.length > 1);
-      const e = [Math.min(...la) - .15, Math.max(...la) + .15, Math.min(...ln) - .15, Math.max(...ln) + .15];
-      for (const x of await withOla(db, await box(db, ...e), steps(route.pts, 28, 28), ...e, { road })) { const p = project([x.lat, x.lng], route.pts); if (p.off <= (x.maybe ? 1 : near)) l.push({ ...x, off: Math.round(p.off * 10) / 10, along: Math.round(p.total ? route.km * p.along / p.total : 0) }); }
-      l.sort((a, b) => a.along - b.along); return { route, list: await told(db, l.slice(0, 160)), companies: await companies(db) };
+      return { route, list: await told(db, (await along(route)).slice(0, 160)), companies: await companies(db) };
     },
     async 'cng.report'(c, q, u) {
       await working(c, u); const x = await pumpOf(c, String(q.id || ''), q.lat != null ? spot(q) : null);
@@ -96,6 +104,17 @@ export function createCng({ fail, str, id, D, km, project, settings, tellAdmins,
       if (q.id) { const old = await c.one('select * from cng where id=$1 for update', [String(q.id)]) || fail(404, 'Pump not found.'); await c.q('update cng set name=$2,address=$3,hours=$4,lat=$5,lng=$6,status=$7,edited=true,flag=null where id=$1', [old.id, ...f]); if (old.status === 'pending' && old.added_by) await notify(c, old.added_by, status === 'live' ? `Thank you. ${name} is on the CNG map now.` : `We did not add ${name} to the CNG map.`); }
       else await c.q("insert into cng(id,name,address,hours,lat,lng,status,source,edited) values($1,$2,$3,$4,$5,$6,$7,'admin',true)", [id(), ...f]);
       await log(c, u, q.id ? 'Changed CNG pump' : 'Added CNG pump', name, status === 'closed' ? 'not shown' : ''); return {};
+    },
+    /** For the admin: every pump on a road that Google knows, also those without the word CNG, so that he can say which ones have it. */
+    async 'admin.cng.check'(_c, q, u) {
+      await limit('ck' + u.id, 40, HOUR); const l = await along(await roadRoute(place(q.from, 'where the road starts'), place(q.to, 'where the road ends')), true), gone = new Set((await db.q("select id from cng where status<>'live'")).map(r => r.id));
+      return { sure: l.filter(x => !x.maybe && x.mark === undefined).length, list: l.filter(x => (x.maybe || x.mark !== undefined) && !gone.has(x.id)).slice(0, 200).map(x => ({ id: x.id, name: x.name, address: x.address, lat: x.lat, lng: x.lng, along: x.along, mark: x.mark ?? null })) };
+    },
+    /** Only the id of the place is kept, and if it has CNG. */
+    async 'admin.cng.mark'(c, q, u) {
+      const pid = String(q.id || ''); if (!/^(g|ola)-[\w-]{3,300}$/.test(pid)) fail(400, 'Unknown pump.');
+      if (q.has == null) await c.q('delete from cng_marks where id=$1', [pid]); else await c.q('insert into cng_marks(id,has,by) values($1,$2,$3) on conflict(id) do update set has=excluded.has, by=excluded.by, at=now()', [pid, !!q.has, u.id]);
+      await log(c, u, q.has == null ? 'Took back a CNG check' : q.has ? 'Pump has CNG' : 'Pump has no CNG', String(q.name || '').slice(0, 80)); return {};
     },
     async 'admin.cng.reviews'(c) { return c.q('select r.cng, r.driver_id, r.stars, r.text, r.at, g.name pump, g.address, u.name driver from cng_reviews r join cng g on g.id=r.cng join users u on u.id=r.driver_id order by r.at desc limit 200'); },
     async 'admin.cng.review.delete'(c, q, u) { const r = await c.one('delete from cng_reviews where cng=$1 and driver_id=$2 returning text', [String(q.cng || ''), String(q.driver || '')]) || fail(404, 'This review is already gone.'); await log(c, u, 'Deleted pump review', null, r.text); return {}; },

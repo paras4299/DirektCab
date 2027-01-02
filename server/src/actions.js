@@ -41,7 +41,7 @@ const bookingOf = r => ({
   terms: r.terms, passenger: r.passenger_name ? { name: r.passenger_name, phone: r.passenger_phone } : null,
   readyAt: r.ready_at, readyAsked: r.ready_asked, readyLate: r.ready_late, spot: r.spot_at ? { lat: r.spot_lat, lng: r.spot_lng, at: r.spot_at } : null,
   paid: r.paid, rating: r.rating, overcharge: r.overcharge, review: r.review });
-const settingsOf = r => ({ planPrice: r.plan_price, planDays: r.plan_days, trialDays: r.trial_days, businessUpi: r.business_upi, freeCancelHours: r.free_cancel_hours, cancelFee: r.cancel_fee, detourKm: r.detour_km, supportPhone: r.support_phone, phoneMode: r.phone_mode, calendar: r.calendar, calls: r.calls, requests: r.requests, signup: r.signup, cng: r.cng, announcement: r.announcement });
+const settingsOf = r => ({ planPrice: r.plan_price, planDays: r.plan_days, trialDays: r.trial_days, businessUpi: r.business_upi, freeCancelHours: r.free_cancel_hours, cancelFee: r.cancel_fee, detourKm: r.detour_km, supportPhone: r.support_phone, phoneMode: r.phone_mode, calendar: r.calendar, calls: r.calls, requests: r.requests, signup: r.signup, cng: r.cng, cngAll: r.cng_all, announcement: r.announcement });
 /** A local ride has no other end: its second name says how long the cab stays, like '8 h local ride, 80 km'. */
 const wayText = (a, b) => { const x = String(a).split(',')[0], y = String(b).split(',')[0]; return /^\d+ h local ride/.test(y) ? `${x}, ${y}` : `${x} to ${y}`; };
 const PACKS = { 2: 20, 4: 40, 6: 60, 8: 80, 10: 100, 12: 120 };
@@ -572,7 +572,7 @@ export function createActions({ db, maps, hash, passwords, mail, push, payments,
   const calls = createCalls({ settings, fail, id, limit, changed, notify, push, turn, DRV, ACTIVE }); Object.assign(A, calls.A);
   const PUBLIC = new Set(['call.decline', 'auth.signup', 'auth.login', 'auth.forgot', 'auth.reset', 'shared']);
   // These talk to outside services or must keep their counters, so they manage their own transactions.
-  const OUTSIDE = new Set(['auth.signup', 'auth.login', 'auth.forgot', 'auth.reset', 'me.password', 'request.post', 'trip.post', 'booking.start', 'places', 'suggest', 'place.pick', 'cng.near', 'cng.route', 'admin.cng.import', 'admin.maps', 'admin.maps.test', 'admin.maps.save', 'admin.maps.pick', 'admin.maps.remove', 'reverse', 'plan.online', 'fare.check']);
+  const OUTSIDE = new Set(['auth.signup', 'auth.login', 'auth.forgot', 'auth.reset', 'me.password', 'request.post', 'trip.post', 'booking.start', 'places', 'suggest', 'place.pick', 'cng.near', 'cng.route', 'admin.cng.import', 'admin.cng.check', 'admin.maps', 'admin.maps.test', 'admin.maps.save', 'admin.maps.pick', 'admin.maps.remove', 'reverse', 'plan.online', 'fare.check']);
   const publicFile = async fid => !!await db.one("select 1 from drivers where photo=$1 and status='approved' union all select 1 from car_photos p join drivers d on d.id=p.driver_id where p.file=$1 and d.status='approved' union all select 1 from cng_logos where file=$1", [fid]);
   return {
     publicFile,
